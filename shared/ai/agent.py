@@ -735,7 +735,7 @@ def _made_up_number(spoken: str, agent_context: ctx.AgentContext) -> bool:
     return bool(voice_guard.ungrounded_numbers(spoken, facts))
 
 
-async def _buffered_voice(route: str, agent_context: ctx.AgentContext) -> _Buffered:
+async def _buffered_voice(route: str, agent_context: ctx.AgentContext, task: str = "reply_voice") -> _Buffered:
     """
     Voice reply from a configured non-Claude model, returned whole. If its
     reply states a fact the business never gave, the caller hears a safe
@@ -748,7 +748,7 @@ async def _buffered_voice(route: str, agent_context: ctx.AgentContext) -> _Buffe
          "max_tokens": 300},
     )
     logger.info("voice reply from %s in %.2fs", route, time.perf_counter() - start)
-    client._log_usage("reply_voice", route, answer.usage, answer.cost_paise)
+    client._log_usage(task, route, answer.usage, answer.cost_paise)
     facts = f"{agent_context.render_business()}\n{agent_context.render_live()}\n{agent_context.render_lookup()}"
     text = _escalate_floor(answer.text or "", agent_context)
     if _grounded(text, facts):
@@ -936,11 +936,15 @@ async def _stream_reply(agent_context: ctx.AgentContext):
         max_tokens=300,
     )
 
-    route = router.live_for("reply_voice")
+    # The website chat shares this path with calls, but not their model: a chat can wait a moment longer than a caller,
+    # so `reply_web` can name a cheaper one. With no `reply_web` route it answers on the call's model as before.
+    on_web = bool(agent_context.recent) and agent_context.recent[-1].get("channel") == "web"
+    web_route = router.live_for("reply_web") if on_web else None
+    route = web_route or router.live_for("reply_voice")
     if route is not None and route.startswith(CONVERSE_ROUTE_PREFIX):
         stream = await _converse_voice(route[len(CONVERSE_ROUTE_PREFIX):], agent_context)
     elif route is not None:
-        stream = await _buffered_voice(route, agent_context)
+        stream = await _buffered_voice(route, agent_context, "reply_web" if web_route else "reply_voice")
     else:
         stream = _haiku()
 
