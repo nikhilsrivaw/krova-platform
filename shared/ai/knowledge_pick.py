@@ -335,13 +335,18 @@ async def pick(agent_context: Any, *, timeout: float = CALL_TIMEOUT_S) -> int:
     paise = answer.cost_paise
     picked = _read(answer.text, menu, last)
     check = router.live_for(CHECK_TASK)
-    if check and check != route and deadline - loop.time() >= MIN_CHECK_S and _doubtful(picked, rows, bank, products, agent_context):
+    why = _doubtful(picked, rows, bank, products, agent_context) if check and check != route else ""
+    if why and deadline - loop.time() >= MIN_CHECK_S:
+        first = _kind(picked)
         second = await _ask(check, prompt, deadline - loop.time(), CHECK_TASK)
+        checked = None
         if second is not None:
             paise += second.cost_paise
             checked = _read(second.text, menu, last)
             if checked is not None:
                 picked = checked
+        # No customer words: only what each model answered, so how often and why the second opinion runs can be read.
+        logger.info("knowledge pick check: why=%s first=%s second=%s", why, first, _kind(checked) if second else "failed")
     if picked is None:
         logger.warning("knowledge pick answer could not be read, using word match")
     else:
@@ -362,22 +367,37 @@ _ASKS = re.compile(
 )
 
 
-def _doubtful(picked: dict | None, rows: list[dict], bank: list[dict], products: list[dict], agent_context: Any) -> bool:
+def _kind(picked: dict | None) -> str:
+    if picked is None:
+        return "unreadable"
+    if picked["missing"]:
+        return "missing"
+    if picked["everything"]:
+        return "all"
+    count = len(picked["rows"]) + len(picked["answers"]) + len(picked["products"])
+    return f"items:{count}" if count else "none"
+
+
+def _doubtful(picked: dict | None, rows: list[dict], bank: list[dict], products: list[dict], agent_context: Any) -> str:
     """
     The cheap pick's answer is worth a second opinion: unreadable, MISSING, or NONE to a message that asks something or
     whose words match items on the list. Scored 2026-11-30, gpt-oss said NONE to 6 of 60 questions whose answer was on
-    file; a NONE to a greeting or "ok ji" is left alone, so most messages are still asked once.
+    file; a NONE to a greeting or "ok ji" is left alone, so most messages are still asked once. Returns why, or "".
     """
-    if picked is None or picked["missing"]:
-        return True
+    if picked is None:
+        return "unreadable"
+    if picked["missing"]:
+        return "missing"
     if picked["everything"] or picked["rows"] or picked["answers"] or picked["products"]:
-        return False
+        return ""
     inbound = [t["text"] for t in agent_context.recent if t["direction"] == "inbound"][-2:]
     asked = " ".join(str(t) for t in inbound)
+    if knowledge_lookup.match_catalogue(rows, asked) or knowledge_lookup.match_bank(bank, asked) \
+            or knowledge_lookup.match_catalogue(products, asked):
+        return "none_words_match"
     if _ASKS.search(str(inbound[-1]) if inbound else ""):
-        return True
-    return bool(knowledge_lookup.match_catalogue(rows, asked) or knowledge_lookup.match_bank(bank, asked)
-                or knowledge_lookup.match_catalogue(products, asked))
+        return "none_to_question"
+    return ""
 
 
 async def _ask(route: str, prompt: str, timeout: float, task: str):
