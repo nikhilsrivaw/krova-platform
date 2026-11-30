@@ -233,8 +233,14 @@ def _read(text: str, menu: dict[str, tuple[str, dict]], asked: str = "") -> dict
         found["missing"] = missing or "a question the business details do not answer"
         return found
     if re.match(r"\W*ALL\b", text, re.I):
-        found["everything"] = True
-        return found
+        # gpt-oss writes "ALL: 5: History (M.A.)" - one or two items under ALL. Scored 2026-11-30 that was 5 of its 60
+        # answers, every one a question about those very items, so a few named items are read as picks; ALL alone, or
+        # with a whole run of items, is still everything.
+        rest = re.sub(r"^\W*ALL\b\W*", "", text, flags=re.I)
+        if not 0 < len(_NAMED_ID.findall(rest)) < MOST_PICKS:
+            found["everything"] = True
+            return found
+        text = rest
     named = _NAMED_ID.findall(text)
     if named:
         ids = [i for i in dict.fromkeys(_by_name(i, n, menu) for i, n in named) if i]
@@ -329,7 +335,7 @@ async def pick(agent_context: Any, *, timeout: float = CALL_TIMEOUT_S) -> int:
     paise = answer.cost_paise
     picked = _read(answer.text, menu, last)
     check = router.live_for(CHECK_TASK)
-    if (picked is None or picked["missing"]) and check and check != route and deadline - loop.time() >= MIN_CHECK_S:
+    if check and check != route and deadline - loop.time() >= MIN_CHECK_S and _doubtful(picked, rows, bank, products, agent_context):
         second = await _ask(check, prompt, deadline - loop.time(), CHECK_TASK)
         if second is not None:
             paise += second.cost_paise
@@ -344,6 +350,22 @@ async def pick(agent_context: Any, *, timeout: float = CALL_TIMEOUT_S) -> int:
             picked = {"rows": [], "answers": [], "products": [], "missing": handed_over, "language": picked["language"], "everything": False}
         agent_context.picked, agent_context.picked_for = picked, last
     return paise
+
+
+def _doubtful(picked: dict | None, rows: list[dict], bank: list[dict], products: list[dict], agent_context: Any) -> bool:
+    """
+    The cheap pick's answer is worth a second opinion: unreadable, MISSING, or NONE while word matching does find items
+    for the message. Scored 2026-11-30, gpt-oss said NONE to 6 of 60 questions whose answer was on file; a NONE where
+    no word matches either (a greeting, "ok ji") is left alone, so most messages are still asked once.
+    """
+    if picked is None or picked["missing"]:
+        return True
+    if picked["everything"] or picked["rows"] or picked["answers"] or picked["products"]:
+        return False
+    inbound = [t["text"] for t in agent_context.recent if t["direction"] == "inbound"][-2:]
+    asked = " ".join(str(t) for t in inbound)
+    return bool(knowledge_lookup.match_catalogue(rows, asked) or knowledge_lookup.match_bank(bank, asked)
+                or knowledge_lookup.match_catalogue(products, asked))
 
 
 async def _ask(route: str, prompt: str, timeout: float, task: str):

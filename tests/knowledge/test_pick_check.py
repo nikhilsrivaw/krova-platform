@@ -117,3 +117,32 @@ def test_gpt_oss_thinking_is_taken_out_of_the_answer():
     assert providers.strip_thinking("<reasoning>maybe 7</reasoning>LANGUAGE: Hindi\n3: BCA") == "LANGUAGE: Hindi\n3: BCA"
     assert providers.strip_thinking("<think>x</think>ok") == "ok"
     assert providers.strip_thinking("<reasoning>cut off") == ""
+
+
+# ---- what gpt-oss writes, scored 2026-11-30 --------------------------------------------------------------------------
+
+def _menu():
+    c = _ctx()
+    return kp._menu(*kp.ctx.lookup_items(c))
+
+
+def test_all_with_one_or_two_items_reads_those_items():
+    found = kp._read("LANGUAGE: Hindi\nALL: 1: Bachelor of Computer Applications (BCA)", _menu())
+    assert not found["everything"] and found["rows"][0]["name"].startswith("Bachelor of Computer")
+
+
+def test_all_alone_is_still_everything():
+    assert kp._read("LANGUAGE: Hindi\nALL", _menu())["everything"]
+
+
+def test_none_where_words_match_gets_a_second_opinion(setup):
+    setup.answers = {CHEAP: "LANGUAGE: Hindi\nNONE", STRONG: "LANGUAGE: Hindi\n1: Bachelor of Computer Applications (BCA)"}
+    c = _ctx("BCA ke baare me batao")
+    asyncio.run(kp.pick(c, timeout=kp.CHAT_TIMEOUT_S))
+    assert len(setup.asked) == 2 and c.picked["rows"]
+
+
+def test_none_for_a_greeting_is_asked_once(setup):
+    setup.answers = {CHEAP: "LANGUAGE: Hindi\nNONE"}
+    asyncio.run(kp.pick(_ctx("namaste ji"), timeout=kp.CHAT_TIMEOUT_S))
+    assert len(setup.asked) == 1
