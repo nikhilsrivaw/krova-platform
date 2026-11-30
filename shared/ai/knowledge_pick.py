@@ -9,6 +9,9 @@ On only where AI_LIVE_ROUTES names a model for `knowledge_pick`. With no route, 
 word matching runs as it always did, so a slow pick costs a moment and never a reply. The model's answer is only ever
 read as ids from this business's own list, or as a short cleaned name for a fact the business has not written down.
 
+A long list is first cut to the ~30 items closest in meaning to the message (shared/ai/embeddings.py, when a
+`knowledge_embed` route is set), so the pick costs about the same for a 50-item list as a 2,000-item prospectus.
+
 That last answer is the stop on made-up facts. Told "you do not know this", tested models still stated a fee or said
 "yes, we have a pool" in 8 of 20 replies, so when a customer asks for a fact nothing on file gives, the reply model is
 not asked at all: the team is told and the question lands on the Gaps page (shared/ai/agent.py).
@@ -18,8 +21,9 @@ import asyncio
 import re
 from typing import Any
 
-from shared.ai import client, context as ctx, providers, router
+from shared.ai import client, context as ctx, embeddings, providers, router
 from shared.team import language as team_language
+from shared.verticals import knowledge_lookup
 from shared.utils.logging import get_logger
 
 logger = get_logger(__name__)
@@ -28,7 +32,8 @@ TASK = "knowledge_pick"
 # A caller is waiting in silence on a call; a chat can wait a little longer.
 CALL_TIMEOUT_S = 1.2
 CHAT_TIMEOUT_S = 4.0
-# Past this the list costs more than a pick is worth, on every message. Word matching still runs.
+# Past this the list costs more than a pick is worth, on every message. Word matching still runs. A list cut short by
+# the meaning search (shared/ai/embeddings.py) is far under it, so a long prospectus is picked from once that is on.
 MENU_LIMIT = 500
 MOST_PICKS = 5
 # Room for five "number: name" picks; a name cut short at the limit is still matched by its start.
@@ -222,6 +227,45 @@ def _read(text: str, menu: dict[str, tuple[str, dict]], asked: str = "") -> dict
     return found
 
 
+# Share of the pick's time the meaning search may use; the pick model always keeps at least MIN_PICK_S.
+SEARCH_SHARE = 0.4
+MIN_PICK_S = 0.6
+SEARCH_TURN_CHARS = 600
+
+
+def _item_text(group: str, item: dict[str, Any]) -> str:
+    """What an item is about, for the meaning search: its name or question with its details or answer."""
+    if group == "answers":
+        return f"{item.get('question', '')}\n{str(item.get('answer') or '')[:400]}"
+    return f"{item.get('name', '')}\n{str(item.get('details') or '')[:400]}"
+
+
+async def _shortlist(menu: dict[str, tuple[str, dict]], rows: list[dict], bank: list[dict], products: list[dict],
+                     recent: list[dict], last: str, budget: float) -> dict[str, tuple[str, dict]] | None:
+    """
+    The list cut to the items that can answer this message, numbered afresh; None to read the whole list.
+
+    Kept every time, whatever the meaning search says: an item named by its short name ("MBA fee?"), and what word
+    matching finds - so the cases word matching always got right cannot be lost. The rest are the items closest in
+    meaning (shared/ai/embeddings.py) to the message, and to the last few turns so "iski fees" finds what "iski" means.
+    """
+    items = list(menu.values())
+    inbound = [t["text"] for t in recent if t["direction"] == "inbound"][-2:]
+    words_asked = " ".join(inbound) or last
+    tail = " ".join(str(t["text"])[:TURN_CHARS] for t in recent[-RECENT_TURNS:])[-SEARCH_TURN_CHARS:]
+    found = await embeddings.shortlist([_item_text(g, i) for g, i in items], [last, tail], timeout=budget)
+    if found is None:
+        return None
+    named = _words(last) & _short_names(menu)
+    matched = {
+        id(x) for x in knowledge_lookup.match_catalogue(rows, words_asked) + knowledge_lookup.match_bank(bank, words_asked)
+        + knowledge_lookup.match_catalogue(products, words_asked)
+    }
+    keep = {n for n, item in enumerate(items) if id(item[1]) in matched or (named and named & _words(_label(item)))}
+    keep.update(found)
+    return {str(i): items[n] for i, n in enumerate(sorted(keep), start=1)}
+
+
 async def pick(agent_context: Any, *, timeout: float = CALL_TIMEOUT_S) -> int:
     """Sets agent_context.picked for this message when a pick worked, else leaves word matching in charge. Returns its cost."""
     route = router.live_for(TASK)
@@ -233,10 +277,19 @@ async def pick(agent_context: Any, *, timeout: float = CALL_TIMEOUT_S) -> int:
     agent_context.picked, agent_context.picked_for = None, None
     if len(last) < 3:
         return 0  # "ok", "ji": nothing to look up
-    menu = _menu(*ctx.lookup_items(agent_context))
+    rows, bank, products = ctx.lookup_items(agent_context)
+    menu = _menu(rows, bank, products)
     known = agent_context.known_facts()
-    if (not menu and not known) or len(menu) > MENU_LIMIT:
+    if not menu and not known:
         return 0
+    started = asyncio.get_running_loop().time()
+    if len(menu) > embeddings.SHORTLIST_ABOVE:
+        short = await _shortlist(menu, rows, bank, products, agent_context.recent, last, timeout * SEARCH_SHARE)
+        if short is not None:
+            menu = short
+    if len(menu) > MENU_LIMIT:
+        return 0
+    timeout = max(timeout - (asyncio.get_running_loop().time() - started), MIN_PICK_S)
     try:
         answer = await asyncio.wait_for(
             providers.call(route, {

@@ -20,7 +20,7 @@ import enum
 import uuid
 from datetime import datetime
 
-from sqlalchemy import Boolean, DateTime, ForeignKey, Index, Integer, String, Text, text
+from sqlalchemy import Boolean, DateTime, ForeignKey, Index, Integer, LargeBinary, String, Text, func, text
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.dialects.postgresql import UUID as PgUUID
 from sqlalchemy.orm import Mapped, mapped_column
@@ -108,3 +108,19 @@ class KnowledgeItem(UUIDMixin, TimestampMixin, Base):
         Index("idx_knowledge_business_active", "business_id", "active"),
         Index("uq_knowledge_topic", "business_id", "topic", unique=True, postgresql_where=text("topic IS NOT NULL")),
     )
+
+
+class KnowledgeVector(Base):
+    """
+    The meaning of one piece of text, as numbers (shared/ai/embeddings.py), kept so it is worked out once, not per message.
+
+    Keyed by a hash of the model and the text and holding nothing else: no business, no text. A vector is only ever
+    looked up by hashing text a business's own knowledge already holds, so one business can never reach another's -
+    the same text gives the same vector whoever wrote it, and the table says nothing about who did.
+    """
+
+    __tablename__ = "knowledge_vectors"
+
+    key: Mapped[str] = mapped_column(String(64), primary_key=True)
+    vector: Mapped[bytes] = mapped_column(LargeBinary, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
