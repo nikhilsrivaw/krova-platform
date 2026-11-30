@@ -21,17 +21,21 @@ Results:
   TEAM      nothing given although the answer is on file - the question goes to the team, nothing wrong is said;
   WRONG     only wrong items, or items for a question with no answer on file.
 
-It also runs the shortlist with cheaper pick models (CHEAPER_PICK_MODELS, or the models named after the business).
+It also runs the shortlist with cheaper pick models (CHEAPER_PICK_MODELS, or the ways named after the business). A way
+is a model ref, optionally with "@low"/"@medium" (thinking effort, for gpt-oss) and "+<model ref>" (the second opinion
+asked when the first says MISSING - knowledge_pick_check). Under every answer that is not RIGHT the model's own words are
+printed, and the summary shows how long a pick took (a call allows 1.2 s) and how often it failed and fell back.
 
 Read-only: nothing is saved and no reply is sent. Costs about Rs 35 of model calls. Run on the server:
 
     docker compose -f docker-compose.prod.yml exec -T app python - agency < scripts/pick_score.py
-    docker compose -f docker-compose.prod.yml exec -T app python - agency bedrock:google.gemma-3-27b-it < scripts/pick_score.py
+    docker compose -f docker-compose.prod.yml exec -T app python - agency bedrock:openai.gpt-oss-120b@low < scripts/pick_score.py
 """
 
 import asyncio
 import re
 import sys
+import time
 from collections import Counter
 
 from sqlalchemy import select
@@ -39,7 +43,7 @@ from sqlalchemy import select
 from shared.ai import context as ctx
 from shared.ai import embeddings
 from shared.ai import knowledge_pick as kp
-from shared.ai import router
+from shared.ai import providers, router
 from shared.db.models import Business
 from shared.db.session import AsyncSessionLocal
 from shared.verticals import knowledge_lookup
@@ -48,12 +52,14 @@ EMBED_REF = "bedrock:amazon.titan-embed-text-v2:0"
 EMBED_MODEL = "amazon.titan-embed-text-v2:0"
 # Cheaper models tried on the shortlist (Mumbai input $/M: Mistral Large 3 0.59 live; these 0.11-0.27). Name others after
 # the business on the command line to try those instead.
+# Scored 2026-11-30: Ministral 14B/8B and Gemma 27B/12B sent 5-20 questions to the team or answered wrong - dropped.
+# gpt-oss-120b at its default (medium) effort: 48 RIGHT, 1 WRONG, 10 TEAM at Rs 0.065.
+MISTRAL = "bedrock:mistral.mistral-large-3-675b-instruct"
+GPT_OSS = "bedrock:openai.gpt-oss-120b"
 CHEAPER_PICK_MODELS = [
-    "bedrock:mistral.ministral-3-14b-instruct",
-    "bedrock:mistral.ministral-3-8b-instruct",
-    "bedrock:google.gemma-3-27b-it",
-    "bedrock:google.gemma-3-12b-it",
-    "bedrock:openai.gpt-oss-120b",
+    f"{GPT_OSS}@medium",
+    f"{GPT_OSS}@low",
+    f"{GPT_OSS}@low+{MISTRAL}",
 ]
 
 # (question, kind, pattern). A question is a string, or a tuple of turns (student, college, student...).
@@ -179,10 +185,18 @@ def _score(kind: str, right: set[int], found: dict) -> tuple[str, str]:
     return ("EXTRA" if miss else "RIGHT"), names
 
 
-def _short_name(model: str) -> str:
-    """"bedrock:mistral.ministral-3-14b-instruct" -> "s:ministral-3-14b": the shortlist, picked by that model."""
-    tail = model.split(":", 1)[-1].split(".", 1)[-1]
-    return "s:" + tail.replace("-instruct", "").replace("-it", "")[:16]
+def _parse_way(way: str) -> tuple[str, str, str | None]:
+    """"bedrock:openai.gpt-oss-120b@low+bedrock:mistral..." -> (model, effort, second-opinion model)."""
+    first, _, check = way.partition("+")
+    model, _, effort = first.partition("@")
+    return model, effort or "low", check or None
+
+
+def _short_name(way: str) -> str:
+    """"bedrock:openai.gpt-oss-120b@low+bedrock:mistral..." -> "s:gpt-oss-120b@low+mistral": the shortlist, picked so."""
+    model, effort, check = _parse_way(way)
+    tail = model.split(":", 1)[-1].split(".", 1)[-1].replace("-instruct", "").replace("-it", "")[:14]
+    return f"s:{tail}" + (f"@{effort}" if "@" in way else "") + ("+" + check.split(".", 1)[-1][:7] if check else "")
 
 
 async def main(name: str, candidates: list[str]) -> None:
@@ -210,26 +224,61 @@ async def main(name: str, candidates: list[str]) -> None:
     embeddings._start_fill = lambda ref, todo: None
     live = router.live_for
 
-    def routes(with_search: bool, pick_model: str | None):
+    def routes(with_search: bool, pick_model: str | None, check: str | None):
         def route(task):
             if task == embeddings.TASK:
                 return EMBED_REF if with_search else None
             if task == kp.TASK and pick_model:
                 return pick_model
+            if task == kp.CHECK_TASK:
+                return check
             return live(task)
         return route
 
-    async def ask(question, with_search: bool, pick_model: str | None = None) -> tuple[dict, int]:
-        router.live_for = routes(with_search, pick_model)
+    # Every model answer in a pick, so a wrong or slow one can be shown in the model's own words.
+    real_call = providers.call
+    heard: list[str] = []
+
+    async def listening_call(ref, request, **kw):
+        began = time.monotonic()
+        who = ref.split(".", 1)[-1][:12]
+        try:
+            answer = await real_call(ref, request, **kw)
+        except asyncio.CancelledError:
+            heard.append(f"{who} {time.monotonic() - began:.1f}s TIMED OUT")
+            raise
+        except Exception as exc:
+            heard.append(f"{who} {time.monotonic() - began:.1f}s FAILED {type(exc).__name__}: {str(exc)[:120]}")
+            raise
+        text = " / ".join(answer.text.split("\n"))[:150]
+        heard.append(f"{who} {time.monotonic() - began:.1f}s out={answer.usage.output_tokens} {text!r}")
+        return answer
+
+    providers.call = listening_call
+
+    async def ask(question, with_search: bool, way: str):
+        pick_model, effort, check = _parse_way(way)
+        router.live_for = routes(with_search, pick_model, check)
+        kp.REASONING_EFFORT = effort
         base.recent, base.picked, base.picked_for = _turns(question), None, None
-        paise = await kp.pick(base, timeout=kp.CHAT_TIMEOUT_S)
-        found = base.picked if base.picked is not None else _words(base, rows, bank, products)
-        return found, paise
+        heard.clear()
+        began = time.monotonic()
+        try:
+            paise = await kp.pick(base, timeout=kp.CHAT_TIMEOUT_S)
+        except Exception as exc:  # a crash is scored as the fallback, and shown
+            heard.append(f"pick crashed: {type(exc).__name__}: {exc}")
+            paise = 0
+        took = time.monotonic() - began
+        fell_back = base.picked is None
+        found = base.picked if not fell_back else _words(base, rows, bank, products)
+        return found, paise, took, fell_back, list(heard)
 
     cheaper = {_short_name(m): m for m in candidates}
-    ways = ["words", "whole", "shortlist", *cheaper]
+    ways = ["words", "shortlist", *cheaper]
     tally = {w: Counter() for w in ways}
     spent = {w: 0 for w in ways}
+    times = {w: [] for w in ways}
+    fallbacks = Counter()
     for question, kind, pattern in QUESTIONS:
         right = {i for i, text in labels.items() if pattern and re.search(pattern, text)} if kind != "none" else set()
         shown_q = question[-1] if isinstance(question, tuple) else question
@@ -244,26 +293,40 @@ async def main(name: str, candidates: list[str]) -> None:
             print("   right answer: MISSING (nothing on the list matches)")
 
         base.recent = _turns(question)
-        results = {"words": (_words(base, rows, bank, products), 0)}
-        results["whole"] = await ask(question, False)
-        results["shortlist"] = await ask(question, True)
-        for way, model in cheaper.items():
-            results[way] = await ask(question, True, model)
+        results = {"words": (_words(base, rows, bank, products), 0, 0.0, False, [])}
+        results["shortlist"] = await ask(question, True, MISTRAL)  # live today
+        for way, spec in cheaper.items():
+            results[way] = await ask(question, True, spec)
         for way in ways:
-            found, paise = results[way]
+            found, paise, took, fell_back, said = results[way]
             result, given = _score(kind, right, found)
             tally[way][result] += 1
             spent[way] += paise
-            print(f"   {way:<18} {result:<5} Rs{paise / 100:.2f}  {given[:105]}")
+            if way != "words":
+                times[way].append(took)
+                fallbacks[way] += fell_back
+            flag = " [fell back to words]" if fell_back and way != "words" else ""
+            print(f"   {way:<24} {result:<5} Rs{paise / 100:.2f} {took:4.1f}s  {given[:95]}{flag}")
+            if result != "RIGHT":
+                for line in said:
+                    print(f"      model: {line}")
         print()
 
     router.live_for = live
     n = len(QUESTIONS)
     print(f"Summary over {n} questions (RIGHT = the right answer; TEAM = goes to the team, nothing wrong said)")
-    print(f"  {'way':<18} {'RIGHT':>6} {'EXTRA':>6} {'TEAM':>6} {'WRONG':>6}   Rs a message (cached tokens at the full rate)")
+    print(f"  {'way':<24} {'RIGHT':>6} {'EXTRA':>6} {'TEAM':>6} {'WRONG':>6}   {'Rs/msg':>6}  {'avg s':>5} {'slow s':>6} "
+          f"{'>1.2s':>5} {'fell':>4}")
     for way in ways:
-        t = tally[way]
-        print(f"  {way:<18} {t['RIGHT']:>6} {t['EXTRA']:>6} {t['TEAM']:>6} {t['WRONG']:>6}   {spent[way] / 100 / n:.3f}")
+        t, took = tally[way], sorted(times[way])
+        avg = sum(took) / len(took) if took else 0.0
+        slow = took[int(0.9 * (len(took) - 1))] if took else 0.0  # 9 in 10 picks took this or less
+        over = sum(1 for x in took if x > kp.CALL_TIMEOUT_S)
+        print(f"  {way:<24} {t['RIGHT']:>6} {t['EXTRA']:>6} {t['TEAM']:>6} {t['WRONG']:>6}   {spent[way] / 100 / n:>6.3f}  "
+              f"{avg:>5.1f} {slow:>6.1f} {over:>5} {fallbacks[way]:>4}")
+    print("  (Rs/msg counts cached tokens at the full rate; 'slow s' = 9 in 10 picks took this or less, search included;")
+    print("   '>1.2s' = too slow for a call; 'fell' = the pick failed or could not be read, so word matching was used)")
+    providers.call = real_call
     print("\nCheck a few 'right answer' lines above: if a rule picked the wrong items, that question's score is wrong too.")
 
 

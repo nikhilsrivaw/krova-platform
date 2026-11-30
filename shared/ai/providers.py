@@ -55,6 +55,9 @@ class ModelSpec:
     reasoning_headroom: int = 0
     # Accepts image input. Per model, since a provider can host both kinds.
     vision: bool = False
+    # Takes a per-request "reasoning_effort" (low / medium / high). Only models known to accept it get it: sent to one
+    # that does not, an unknown field can fail the whole request.
+    takes_effort: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -155,6 +158,8 @@ PROVIDERS: dict[str, Provider] = {
                 path="/chat/completions",
                 pricing=(0.18 * _INR_PER_USD, 0.18 * _INR_PER_USD, 0.71 * _INR_PER_USD),
                 reasoning_headroom=2000,
+                # Unset, it thinks at "medium": slower and more output tokens. The knowledge pick asks for "low".
+                takes_effort=True,
             )),
             # Mistral Ministral 3, Mumbai on-demand (AWS pricing page). Small instruct models.
             ("mistral.ministral-3-14b-instruct", ModelSpec(
@@ -190,9 +195,10 @@ PROVIDERS: dict[str, Provider] = {
 }
 
 
-# Some reasoning models (MiniMax, DeepSeek) can put their thinking in the answer text as <think>...</think>. A task
-# that reads the text (KROVA Buddy, the template writer) must never show it to an owner or parse JSON out of it.
-_THINK = re.compile(r"<think>.*?(</think>|$)", re.DOTALL | re.IGNORECASE)
+# Some reasoning models (MiniMax, DeepSeek) can put their thinking in the answer text as <think>...</think>, and gpt-oss
+# as <reasoning>...</reasoning>. A task that reads the text (KROVA Buddy, the template writer, the knowledge pick) must
+# never show it to an owner or read numbers out of it.
+_THINK = re.compile(r"<(think|reasoning)>.*?(</\1>|$)", re.DOTALL | re.IGNORECASE)
 
 
 def strip_thinking(text: str) -> str:
@@ -265,6 +271,8 @@ def _translate(request: dict[str, Any], model: str, provider: Provider) -> dict[
         if choice.get("type") == "tool":
             body["tool_choice"] = {"type": "function", "function": {"name": choice["name"]}}
     body.update(dict(spec.extra_body))
+    if spec.takes_effort and request.get("reasoning_effort"):
+        body["reasoning_effort"] = request["reasoning_effort"]
     return body
 
 

@@ -29,6 +29,14 @@ from shared.utils.logging import get_logger
 logger = get_logger(__name__)
 
 TASK = "knowledge_pick"
+# A second, stronger model asked only when the first one says the answer is not on file (or writes something that
+# cannot be read). Set both routes to pick with a cheap model at about a third of the price and still keep the stronger
+# model's judgement on the questions that would otherwise go to the team. Off with no AI_LIVE_ROUTES entry.
+CHECK_TASK = "knowledge_pick_check"
+# For models that think before answering (gpt-oss): "low" keeps a pick under the time limit and its cost down.
+REASONING_EFFORT = "low"
+# The second opinion is asked only with at least this much of the time limit left.
+MIN_CHECK_S = 0.8
 # A caller is waiting in silence on a call; a chat can wait a little longer.
 CALL_TIMEOUT_S = 1.2
 CHAT_TIMEOUT_S = 4.0
@@ -312,21 +320,22 @@ async def pick(agent_context: Any, *, timeout: float = CALL_TIMEOUT_S) -> int:
             menu = short
     if len(menu) > MENU_LIMIT:
         return 0
-    timeout = max(timeout - (asyncio.get_running_loop().time() - started), MIN_PICK_S)
-    try:
-        answer = await asyncio.wait_for(
-            providers.call(route, {
-                "system": SYSTEM,
-                "messages": [{"role": "user", "content": _prompt(menu, agent_context.recent, known)}],
-                "max_tokens": PICK_TOKENS,
-            }),
-            timeout,
-        )
-    except Exception as exc:  # noqa: BLE001 - a failed pick falls back to word matching, never loses the reply
-        logger.warning("knowledge pick failed (%s), using word match", type(exc).__name__)
+    loop = asyncio.get_running_loop()
+    deadline = started + timeout
+    prompt = _prompt(menu, agent_context.recent, known)
+    answer = await _ask(route, prompt, max(deadline - loop.time(), MIN_PICK_S), TASK)
+    if answer is None:
         return 0
-    client._log_usage(TASK, route, answer.usage, answer.cost_paise)
+    paise = answer.cost_paise
     picked = _read(answer.text, menu, last)
+    check = router.live_for(CHECK_TASK)
+    if (picked is None or picked["missing"]) and check and check != route and deadline - loop.time() >= MIN_CHECK_S:
+        second = await _ask(check, prompt, deadline - loop.time(), CHECK_TASK)
+        if second is not None:
+            paise += second.cost_paise
+            checked = _read(second.text, menu, last)
+            if checked is not None:
+                picked = checked
     if picked is None:
         logger.warning("knowledge pick answer could not be read, using word match")
     else:
@@ -334,7 +343,26 @@ async def pick(agent_context: Any, *, timeout: float = CALL_TIMEOUT_S) -> int:
         if handed_over and (picked["missing"] or picked["everything"] or picked["rows"] or picked["answers"] or picked["products"]):
             picked = {"rows": [], "answers": [], "products": [], "missing": handed_over, "language": picked["language"], "everything": False}
         agent_context.picked, agent_context.picked_for = picked, last
-    return answer.cost_paise
+    return paise
+
+
+async def _ask(route: str, prompt: str, timeout: float, task: str):
+    """One model's answer to the pick prompt, logged under `task`; None when it failed or ran out of time."""
+    try:
+        answer = await asyncio.wait_for(
+            providers.call(route, {
+                "system": SYSTEM,
+                "messages": [{"role": "user", "content": prompt}],
+                "max_tokens": PICK_TOKENS,
+                "reasoning_effort": REASONING_EFFORT,
+            }),
+            timeout,
+        )
+    except Exception as exc:  # noqa: BLE001 - a failed pick falls back to word matching, never loses the reply
+        logger.warning("%s failed (%s), using word match", task, type(exc).__name__)
+        return None
+    client._log_usage(task, route, answer.usage, answer.cost_paise)
+    return answer
 
 
 def missing_fact(agent_context: Any) -> str | None:
