@@ -26,7 +26,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from shared import verticals
 from shared.ai import actions as ai_actions
 from shared.ai import agent as agent_module
-from shared.ai import auto_send_gate, cache_policy
+from shared.ai import auto_send_gate, cache_policy, triage
 from shared.ai import context as agent_context
 from shared.ai.client import AIError
 from shared.auth.encryption import decrypt
@@ -351,6 +351,11 @@ async def draft_for_message(message_id: uuid.UUID, db: AsyncSession) -> MessageD
         await _answer_emergency(db, message=message, business=business, customer=customer, phrase=phrase)
         return None
 
+    # A plain "thanks" or 👍 ends a chat: nothing to answer, so no AI call is made for it (shared/ai/triage.py).
+    if triage.needs_no_reply(message.content, message.media):
+        logger.info("no reply needed for message %s", message_id)
+        return None
+
     # "Team se baat karni hai" / "call me back": it goes to Talk to team for whoever is free - not an escalation, and
     # filed whatever the autonomy setting, because the customer asked. The reply below is a fixed acknowledgement.
     from shared.team import requests as team_requests
@@ -395,17 +400,21 @@ async def draft_for_message(message_id: uuid.UUID, db: AsyncSession) -> MessageD
 
     # If a newer inbound message exists, this one is stale - the customer has
     # moved on, and answering the older message would be answering the wrong
-    # question.
+    # question. Lines sent one after another ("BCA" / "fees" / "kitni hai")
+    # are answered once, by the last one's job: replies wait a few seconds
+    # (shared/channels/ingest.py REPLY_GATHER) so the later lines are in by
+    # then. A "thanks" after a question gets no reply of its own, so it does
+    # not make the question stale.
     newer = await db.execute(
-        select(Message.id)
+        select(Message.content, Message.media)
         .where(
             Message.customer_id == message.customer_id,
             Message.direction == Direction.inbound,
             Message.occurred_at > message.occurred_at,
         )
-        .limit(1)
+        .limit(20)
     )
-    if newer.scalars().first() is not None:
+    if any(not triage.needs_no_reply(content, media) for content, media in newer.all()):
         logger.debug("message %s superseded before drafting", message_id)
         return None
 

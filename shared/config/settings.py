@@ -184,6 +184,8 @@ class Settings(BaseSettings):
     #   {"extract_signals": "bedrock:minimax.minimax-m2.5"}
     # Empty = everything on Claude. Voice tasks are never routed (see client.py).
     ai_live_routes: str = Field(default="", alias="AI_LIVE_ROUTES")
+    # Seconds a WhatsApp/Instagram reply waits for more lines, so "BCA" / "fees" / "kitni hai" get one reply, not three.
+    reply_gather_seconds: float = Field(default=4.0, alias="REPLY_GATHER_SECONDS")
     # Non-Anthropic providers allowed to receive customer conversations,
     # comma-separated ("sarvam,gemini"). Add one only after its training
     # opt-out, DPA and sub-processor listing are confirmed - see

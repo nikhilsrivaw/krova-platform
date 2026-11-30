@@ -22,6 +22,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from shared.billing import usage
+from shared.config.settings import settings
 from shared.integrations import webhooks
 from shared.db import queue
 from shared.db.models import (
@@ -44,9 +45,12 @@ ANALYSE_QUEUE = "analyse_message"
 # Extraction waits this long before it runs, so a customer's burst of short
 # messages ("hi" / "price?" / "for 2" / "tomorrow 5pm") is analysed once, by
 # the last message's job, instead of once per line - see
-# services/workers/analyse.py::_superseded. Replies are NOT delayed; they
-# run on their own queue.
+# services/workers/analyse.py::_superseded. Replies run on their own queue
+# and wait only REPLY_GATHER: lines typed one after another are answered once,
+# by the last line's job (services/workers/respond.py skips the older ones),
+# instead of one AI reply per line.
 ANALYSIS_DELAY = timedelta(seconds=60)
+REPLY_GATHER = timedelta(seconds=settings.reply_gather_seconds)
 DRAFT_QUEUE = "draft_reply"
 
 
@@ -302,7 +306,8 @@ async def ingest(
         # behind a nightly job has already gone elsewhere.
         if direction == Direction.inbound:
             await queue.enqueue(
-                DRAFT_QUEUE, {"message_id": str(message.id)}, db
+                DRAFT_QUEUE, {"message_id": str(message.id)}, db,
+                run_after=datetime.now(timezone.utc) + REPLY_GATHER,
             )
 
     return Ingested(message=message, customer=customer, created=True)
