@@ -352,11 +352,21 @@ async def pick(agent_context: Any, *, timeout: float = CALL_TIMEOUT_S) -> int:
     return paise
 
 
+# A message that asks something. A NONE to one of these is checked even when no word matches the list: scored
+# 2026-11-30, gpt-oss said NONE to "kya online classes hoti hai" (should be MISSING - NONE lets the reply guess) and to
+# "kaun kaun se documents lagenge" (on file, in English words that do not match).
+_ASKS = re.compile(
+    r"\?|\b(kya|kyaa|kaise|kaisa|kitna|kitni|kitne|kab|kaun|kahan|kaha|konsa|kon|what|how|when|where|which|who|"
+    r"is there|do you|can i|are there)\b|क्या|कैसे|कितन|कब|कौन|कहाँ|कहां",
+    re.I,
+)
+
+
 def _doubtful(picked: dict | None, rows: list[dict], bank: list[dict], products: list[dict], agent_context: Any) -> bool:
     """
-    The cheap pick's answer is worth a second opinion: unreadable, MISSING, or NONE while word matching does find items
-    for the message. Scored 2026-11-30, gpt-oss said NONE to 6 of 60 questions whose answer was on file; a NONE where
-    no word matches either (a greeting, "ok ji") is left alone, so most messages are still asked once.
+    The cheap pick's answer is worth a second opinion: unreadable, MISSING, or NONE to a message that asks something or
+    whose words match items on the list. Scored 2026-11-30, gpt-oss said NONE to 6 of 60 questions whose answer was on
+    file; a NONE to a greeting or "ok ji" is left alone, so most messages are still asked once.
     """
     if picked is None or picked["missing"]:
         return True
@@ -364,6 +374,8 @@ def _doubtful(picked: dict | None, rows: list[dict], bank: list[dict], products:
         return False
     inbound = [t["text"] for t in agent_context.recent if t["direction"] == "inbound"][-2:]
     asked = " ".join(str(t) for t in inbound)
+    if _ASKS.search(str(inbound[-1]) if inbound else ""):
+        return True
     return bool(knowledge_lookup.match_catalogue(rows, asked) or knowledge_lookup.match_bank(bank, asked)
                 or knowledge_lookup.match_catalogue(products, asked))
 

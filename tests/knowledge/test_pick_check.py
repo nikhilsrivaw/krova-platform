@@ -146,3 +146,20 @@ def test_none_for_a_greeting_is_asked_once(setup):
     setup.answers = {CHEAP: "LANGUAGE: Hindi\nNONE"}
     asyncio.run(kp.pick(_ctx("namaste ji"), timeout=kp.CHAT_TIMEOUT_S))
     assert len(setup.asked) == 1
+
+
+def test_none_to_a_question_gets_a_second_opinion(setup):
+    setup.answers = {CHEAP: "LANGUAGE: Hindi\nNONE", STRONG: "LANGUAGE: Hindi\nMISSING: online classes"}
+    c = _ctx("kya online classes hoti hai")
+    asyncio.run(kp.pick(c, timeout=kp.CHAT_TIMEOUT_S))
+    assert len(setup.asked) == 2 and c.picked["missing"] == "online classes"
+
+
+@pytest.mark.parametrize("said", ["कब से शुरू है", "where is it?", "kaun kaun se documents lagenge"])
+def test_question_words_are_seen(said):
+    assert kp._ASKS.search(said)
+
+
+@pytest.mark.parametrize("said", ["namaste ji", "ok thank you", "admission form ka link bhejo", "kyunki"])
+def test_plain_messages_are_not_questions(said):
+    assert not kp._ASKS.search(said)
