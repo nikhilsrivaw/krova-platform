@@ -64,11 +64,11 @@ On the next line reply in exactly one of these four forms, with nothing else.
 
 The items that answer it, at most {MOST_PICKS}, each as its number, a colon and its name as the list writes it, separated by commas, like "12: name on the list, 40: other name". Asking the fee or anything else about a named item picks that item.
 
-ALL: they want to know what is on offer rather than one thing ("what courses do you have", "what can I do after 12th", "show me everything").
+ALL: they want to know what is on offer rather than one thing ("what courses do you have", "what can I do after 12th", "show me everything"). Never for a rule, a way of paying, or anything about their own admission, fee or result.
 
 MISSING: then the fact in at most {MISSING_WORDS} English words, with no names or numbers of theirs. Use this whenever they ask about this business (does it have something, what does it cost, when, where, how) and neither the list nor 'Already known' says. If nothing mentions it, you do not know it, so this is the answer. "Do you have parking?" with nothing on parking is MISSING: parking. "How do I get there from the airport?" with nothing on that is MISSING: route from airport. When a question about the business could be this or NONE, choose this: a person following up costs less than a wrong answer.
 
-NONE: only when the answer is under 'Already known', or the message asks nothing general about the business: a greeting, thanks, a yes or no, something unclear or cut off, wanting something done for them (book, change, pay, send a link or a receipt, talk to someone), anything about their own record, whether or not you can see it ("how much of my fee is left", "did my fee go through", "my receipt", "my booking", "my result"), describing something they want made, or something unrelated to this business such as general knowledge."""
+NONE: only when the answer is under 'Already known', or the message asks nothing general about the business: a greeting, thanks, a yes or no, something unclear or cut off, wanting something done for them (book, change, pay, send a link or a receipt, talk to someone), anything about their own record, whether or not you can see it ("how much of my fee is left", "did my fee go through", "my receipt", "my booking", "my result"), describing something they want made, or something unrelated to this business such as general knowledge. Their own record is NONE even when the list has items on the same subject: "did my fee go through" is not asking what the fee is."""
 
 
 def _menu(rows: list[dict], bank: list[dict], products: list[dict]) -> dict[str, tuple[str, dict]]:
@@ -177,6 +177,27 @@ def _misses_the_named_item(asked: str, found: dict, menu: dict[str, tuple[str, d
     return not any(named & _words(text) for text in picked)
 
 
+def _drop_other_named(asked: str, found: dict, menu: dict[str, tuple[str, dict]]) -> None:
+    """
+    They named a course by its short name ("BBA kitne saal ka hai"): picks that name a DIFFERENT course (BCA) go.
+    Scored on a 203-item prospectus (scripts/pick_score.py), the pick added the neighbouring course in 4 of 60 questions -
+    BBA with BCA, B.Sc. with B.Ed., M.A. History with B.A., B.Com. with M.Com. Picks that name no course, or the one
+    named, stay; naming two ("MBA aur BBA me fark") keeps both. Nothing is dropped if it would leave nothing.
+    """
+    known = _short_names(menu)
+    named = _words(asked) & known
+    if not named:
+        return
+    kept = {}
+    for group in ("rows", "answers", "products"):
+        kept[group] = [
+            item for item in found[group]
+            if not (_words(_label((group, item))) & known) or (_words(_label((group, item))) & named)
+        ]
+    if any(kept.values()):
+        found.update(kept)
+
+
 # Nine numbers one after another ("5, 6, 7 ... 13") is the list read out in order, not a pick. The longest real run
 # seen was seven (a prospectus's seven diploma courses, listed together).
 COUNTED_RUN = 9
@@ -224,6 +245,8 @@ def _read(text: str, menu: dict[str, tuple[str, dict]], asked: str = "") -> dict
         found[group].append(item)
     if asked and _misses_the_named_item(asked, found, menu):
         return None
+    if asked:
+        _drop_other_named(asked, found, menu)
     return found
 
 

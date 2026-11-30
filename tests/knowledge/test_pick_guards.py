@@ -77,3 +77,55 @@ def test_names_copied_with_the_list_line_or_cut_short_still_match():
 
 def test_the_answer_form_asks_for_names():
     assert "its number, a colon and its name" in kp.ASK
+
+
+# ---- a named course keeps out its neighbours (scripts/pick_score.py found BBA picked with BCA) ----------------------
+
+def _named_menu():
+    rows = [
+        {"name": "Bachelor of Computer Application (BCA)", "price": "Rs 1"},
+        {"name": "Business Administration (BBA)", "price": "Rs 2"},
+        {"name": "Science (B.Sc.)", "price": "Rs 3"},
+        {"name": "B.Ed. (ODL)", "price": "Rs 4"},
+        {"name": "Yoga [DYO]", "price": "Rs 5"},
+    ]
+    bank = [{"question": "What is the eligibility for B.Sc.?", "answer": "12th"},
+            {"question": "How to pay fees?", "answer": "Online"}]
+    return kp._menu(rows, bank, [])
+
+
+def _names(found):
+    return [kp._label((g, x)) for g in ("rows", "answers", "products") for x in found[g]]
+
+
+def test_a_neighbouring_course_is_dropped():
+    found = kp._read("1: Bachelor of Computer Application (BCA), 2: Business Administration (BBA)", _named_menu(),
+                     "BBA kitne saal ka course hai")
+    assert _names(found) == ["Business Administration (BBA)"]
+
+
+def test_a_saved_answer_about_the_named_course_stays_and_another_course_goes():
+    found = kp._read("4: B.Ed. (ODL), 6: What is the eligibility for B.Sc.?", _named_menu(), "bsc me admission ke liye kya chahiye")
+    assert _names(found) == ["What is the eligibility for B.Sc.?"]
+
+
+def test_picks_naming_no_course_stay():
+    found = kp._read("2: Business Administration (BBA), 7: How to pay fees?", _named_menu(), "BBA ki fees kaise bhare")
+    assert _names(found) == ["Business Administration (BBA)", "How to pay fees?"]
+
+
+def test_two_named_courses_are_both_kept():
+    found = kp._read("1: Bachelor of Computer Application (BCA), 2: Business Administration (BBA)", _named_menu(),
+                     "BCA aur BBA me kya fark hai")
+    assert len(_names(found)) == 2
+
+
+def test_nothing_named_drops_nothing():
+    found = kp._read("1: Bachelor of Computer Application (BCA), 2: Business Administration (BBA)", _named_menu(),
+                     "computer wala course aur management wala")
+    assert len(_names(found)) == 2
+
+
+def test_the_prompt_keeps_all_and_none_for_what_they_mean():
+    assert "Never for a rule, a way of paying, or anything about their own admission, fee or result." in kp.ASK
+    assert '"did my fee go through" is not asking what the fee is' in kp.ASK
