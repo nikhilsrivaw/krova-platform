@@ -200,3 +200,29 @@ def test_cohere_and_titan_requests_and_answers():
     assert embeddings._vectors("cohere.embed-multilingual-v3", {"embeddings": {"float": [[1, 2]]}}) == [[1, 2]]
     assert embeddings._body("amazon.titan-embed-text-v2:0", ["a"], True)["inputText"] == "a"
     assert embeddings._vectors("amazon.titan-embed-text-v2:0", {"embedding": [1, 2]}) == [[1, 2]]
+
+
+def test_titan_texts_are_sent_side_by_side_and_come_back_in_order(monkeypatch):
+    import httpx
+
+    state = {"now": 0, "most": 0}
+
+    async def handler(request):
+        import json as _json
+
+        state["now"] += 1
+        state["most"] = max(state["most"], state["now"])
+        await asyncio.sleep(0.01)
+        state["now"] -= 1
+        n = float(_json.loads(request.content)["inputText"].split()[1])
+        return httpx.Response(200, json={"embedding": [n, 1.0]}, headers={"x-amzn-bedrock-input-token-count": "3"})
+
+    real = httpx.AsyncClient
+    monkeypatch.setattr(embeddings.httpx, "AsyncClient", lambda **kw: real(transport=httpx.MockTransport(handler), **kw))
+    monkeypatch.setattr(embeddings.settings, "bedrock_api_key", "k")
+    monkeypatch.setattr(kp.client, "_log_usage", lambda *a, **k: None)
+    model = "amazon.titan-embed-text-v2:0"
+    found = asyncio.run(embeddings._request(model, embeddings.MODELS[model], [f"item {i}" for i in range(20)], False, 5))
+    expected = [embeddings._unit([float(i), 1.0]) for i in range(20)]
+    assert all(abs(a[0] - b[0]) < 1e-6 for a, b in zip(found, expected)) and len(found) == 20
+    assert 1 < state["most"] <= embeddings.AT_ONCE

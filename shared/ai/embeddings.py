@@ -104,23 +104,32 @@ def _unit(vector: Sequence[float]) -> array.array:
     return array.array("f", (x / size for x in vector))
 
 
+# Requests in flight at once. Titan takes one text per request: one after another, a 200-item list took 31 s on the
+# server (2026-11-30), and a question's two texts waited on each other.
+AT_ONCE = 8
+
+
 async def _request(model: str, spec: EmbedModel, texts: Sequence[str], query: bool, timeout: float) -> list[array.array]:
-    found: list[array.array] = []
-    tokens = 0
-    async with httpx.AsyncClient(timeout=timeout) as http:
-        for start in range(0, len(texts), spec.batch):
-            part = [t[:TEXT_CHARS] for t in texts[start:start + spec.batch]]
+    gate = asyncio.Semaphore(AT_ONCE)
+    parts = [[t[:TEXT_CHARS] for t in texts[start:start + spec.batch]] for start in range(0, len(texts), spec.batch)]
+
+    async def one(http: httpx.AsyncClient, part: list[str]) -> tuple[list[array.array], int]:
+        async with gate:
             response = await http.post(
                 RUNTIME_URL.format(model=model),
                 json=_body(model, part, query),
                 headers={"Authorization": f"Bearer {settings.bedrock_api_key}", "Accept": "application/json"},
             )
-            response.raise_for_status()
-            vectors = _vectors(model, response.json())
-            if len(vectors) != len(part):
-                raise ValueError(f"asked for {len(part)} vectors, got {len(vectors)}")
-            found.extend(_unit(v) for v in vectors)
-            tokens += int(response.headers.get("x-amzn-bedrock-input-token-count") or 0)
+        response.raise_for_status()
+        vectors = _vectors(model, response.json())
+        if len(vectors) != len(part):
+            raise ValueError(f"asked for {len(part)} vectors, got {len(vectors)}")
+        return [_unit(v) for v in vectors], int(response.headers.get("x-amzn-bedrock-input-token-count") or 0)
+
+    async with httpx.AsyncClient(timeout=timeout) as http:
+        answers = await asyncio.gather(*(one(http, part) for part in parts))
+    found = [v for vectors, _ in answers for v in vectors]
+    tokens = sum(n for _, n in answers)
     # The client is imported here: it pulls in the Anthropic SDK, which this module otherwise never needs.
     from shared.ai import client
 
