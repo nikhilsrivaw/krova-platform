@@ -206,6 +206,14 @@ async def complete(
         answer = await _complete_via_provider(live, task, system, messages, max_tokens, tool)
         if answer is not None:
             return answer
+        # A second cheap model before Claude, where AI_LIVE_ROUTES names one as "<task>_backup". Scored 2026-11-30,
+        # gpt-oss-120b wrote the WhatsApp reply for a third of MiniMax's price but gave no tool call on 1 of 24:
+        # without a backup that one reply goes to Claude at several times the cost.
+        backup = router.live_for(f"{task}_backup")
+        if backup is not None and backup != live:
+            answer = await _complete_via_provider(backup, task, system, messages, max_tokens, tool)
+            if answer is not None:
+                return answer
 
     client = _get_client()
     model = _model_for(speed)
