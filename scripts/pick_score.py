@@ -1,0 +1,239 @@
+"""
+How often does the knowledge pick find the RIGHT answer? Scored against a fixed answer for every question - not against
+another model's guess.
+
+Each question carries a rule for what the right answer is, judged on this business's own list:
+  item     the items whose name or question matches the pattern are right; if nothing on the list matches, the right
+           answer is MISSING (the business has not written it down, so it must go to the team);
+  all      they ask what is on offer: ALL, or several items that all match the pattern;
+  none     not a question about the business (a greeting, their own record): NONE.
+The right items are printed under each question, so anyone can check the rule picked the right ones.
+
+Three ways are scored, each through the live code as it runs for a chat (shared/ai/knowledge_pick.py):
+  words      word matching only, no AI (what runs with no pick, or when the pick's answer cannot be read);
+  whole      the pick reading the whole list (live today);
+  shortlist  the list cut by meaning first (shared/ai/embeddings.py with Titan), then the pick.
+An answer the pick could not read is scored as what the reply would really get: the word-matching result.
+
+Results:
+  RIGHT     only right items (or the right ALL / MISSING / NONE);
+  EXTRA     a right item plus wrong ones beside it;
+  TEAM      nothing given although the answer is on file - the question goes to the team, nothing wrong is said;
+  WRONG     only wrong items, or items for a question with no answer on file.
+
+Read-only: nothing is saved and no reply is sent. Costs about Rs 30 of model calls. Run on the server:
+
+    docker compose -f docker-compose.prod.yml exec -T app python - agency < scripts/pick_score.py
+"""
+
+import asyncio
+import re
+import sys
+from collections import Counter
+
+from sqlalchemy import select
+
+from shared.ai import context as ctx
+from shared.ai import embeddings
+from shared.ai import knowledge_pick as kp
+from shared.ai import router
+from shared.db.models import Business
+from shared.db.session import AsyncSessionLocal
+from shared.verticals import knowledge_lookup
+
+EMBED_REF = "bedrock:amazon.titan-embed-text-v2:0"
+EMBED_MODEL = "amazon.titan-embed-text-v2:0"
+
+# (question, kind, pattern). A question is a string, or a tuple of turns (student, college, student...).
+# Patterns are read against an item's name or question, lower-cased with dots taken out ("B.Sc." -> "bsc").
+QUESTIONS = [
+    # one course, asked several ways
+    ("BCA ki fees kitni hai?", "item", r"\bbca\b"),
+    ("MBA admission fee?", "item", r"\bmba\b"),
+    ("M.A. Hindi kitne saal ka hai", "item", r"hindi.*\bma\b"),
+    ("बी.ए. में प्रवेश के लिए योग्यता क्या है?", "item", r"\bba\b"),
+    ("bsc me admission ke liye kya chahiye", "item", r"\bbsc\b"),
+    ("MCA hai kya aapke yahan", "item", r"\bmca\b"),
+    ("B.Ed ki fees", "item", r"\bbed\b"),
+    ("BBA kitne saal ka course hai", "item", r"\bbba\b"),
+    ("B.Com ke liye eligibility kya hai", "item", r"\bbcom\b"),
+    ("MBA ki eligibility kya hai", "item", r"\bmba\b"),
+    ("M.A. English ki fees", "item", r"english.*\bma\b"),
+    ("Yoga diploma ki fees", "item", r"yoga"),
+    ("library science course hai kya", "item", r"library"),
+    ("B.Ed special education ki fees", "item", r"special education"),
+    ("Disaster management ka course hai?", "item", r"disaster"),
+    ("एमबीए की फीस कितनी है", "item", r"\bmba\b"),
+    ("बीसीए कितने साल का है", "item", r"\bbca\b"),
+    ("What is the fee for B.Sc.?", "item", r"\bbsc\b"),
+    ("history me MA karna hai", "item", r"history"),
+    ("sociology MA ki fees", "item", r"sociology"),
+    # follow-ups: "iski" points back
+    (("BCA hai kya?", "Haan, BCA (Bachelor of Computer Application) hai.", "iski fees kitni hai"), "item", r"\bbca\b"),
+    (("MBA ke baare me batao", "MBA do saal ka programme hai.", "eligibility kya hai"), "item", r"\bmba\b"),
+    (("B.Ed karna hai", "B.Ed. (ODL) uplabdh hai.", "fees kitni lagegi"), "item", r"\bbed\b"),
+    # what is on offer
+    ("What courses do you offer after 12th?", "all", r"\b(ba|bcom|bsc|bca|bba)\b"),
+    ("diploma courses kaun se hai", "all", r"diploma|[\[(]d[a-z]{1,5}[\])]"),
+    ("MA kis kis subject me hota hai", "all", r"\bma\b"),
+    ("kaun kaun se course hai aapke yahan", "all", r"."),
+    # rules and process
+    ("fees refund hoti hai kya agar admission cancel karu", "item", r"refund"),
+    ("exam kab hote hai", "item", r"exams? (are )?held|when are the exam"),
+    ("exam form ki last date kya hai", "item", r"exam form"),
+    ("aadhaar zaroori hai kya admission ke liye", "item", r"aadhaar"),
+    ("online fees kaise bhare", "item", r"online fee|fee payment"),
+    ("admission ka process kya hai", "item", r"admission process"),
+    ("July session me admission kaise hoga", "item", r"july"),
+    ("January session ka admission", "item", r"january"),
+    ("BA ki minimum qualification kya hai", "item", r"\bba\b"),
+    ("scholarship milti hai kya SC ST ko", "item", r"scholarship"),
+    ("study centre kaha hai gorakhpur me", "item", r"study cent|centre|center"),
+    ("admission form ka link bhejo", "item", r"admission form|apply|portal|website|link"),
+    ("kaun kaun se documents lagenge admission me", "item", r"document|aadhaar|certificate"),
+    ("admission ki last date kya hai", "item", r"last date.*admission|admission.*last date"),
+    ("result kab aayega", "item", r"result"),
+    ("re-registration kaise kare", "item", r"re-?registration"),
+    ("migration certificate kaise milega", "item", r"migration"),
+    ("ID card kaise milega", "item", r"id card|identity card"),
+    ("assignment kab jama karna hai", "item", r"assignment"),
+    ("fees installment me de sakte hai", "item", r"instal"),
+    ("late fee kitni hai", "item", r"late fee"),
+    ("kya online classes hoti hai", "item", r"online class"),
+    # most likely not on file: the right answer is then MISSING
+    ("hostel ki suvidha hai?", "item", r"hostel"),
+    ("parking hai campus me?", "item", r"parking"),
+    ("placement kitna hota hai", "item", r"placement"),
+    ("canteen hai kya", "item", r"canteen"),
+    ("college ki bus service hai?", "item", r"\bbus\b|transport"),
+    ("PhD me admission chal raha hai kya", "item", r"\bphd\b"),
+    ("MBBS ki fees kitni hai", "item", r"mbbs"),
+    # not a question about the business
+    ("hello", "none", ""),
+    ("meri fees jama hui ya nahi", "none", ""),
+    ("mera admission ho gaya kya", "none", ""),
+    ("aaj mausam kaisa hai", "none", ""),
+]
+SHOWN_RIGHT = 6
+
+
+def _norm(text: str) -> str:
+    return " ".join(str(text or "").lower().replace(".", "").split())
+
+
+def _turns(question) -> list[dict]:
+    lines = question if isinstance(question, tuple) else (question,)
+    return [{"channel": "web", "direction": "inbound" if i % 2 == 0 else "outbound", "text": t} for i, t in enumerate(lines)]
+
+
+def _items(found: dict) -> list[dict]:
+    return found["rows"] + found["answers"] + found["products"]
+
+
+def _words(base, rows, bank, products) -> dict:
+    """What word matching gives the reply, exactly as render_lookup does it."""
+    asked = " ".join(t["text"] for t in [t for t in base.recent if t["direction"] == "inbound"][-2:])
+    return {"rows": knowledge_lookup.match_catalogue(rows, asked), "answers": knowledge_lookup.match_bank(bank, asked),
+            "products": knowledge_lookup.match_catalogue(products, asked), "missing": None, "everything": False}
+
+
+def _score(kind: str, right: set[int], found: dict) -> tuple[str, str]:
+    """(result, what was given)."""
+    given = {id(x) for x in _items(found)}
+    names = " | ".join(kp._label(("answers" if "question" in x else "rows", x))[:34] for x in _items(found))
+    if found.get("missing"):
+        shown = f"MISSING: {found['missing']}"
+        if kind == "item" and not right:
+            return "RIGHT", shown
+        return ("TEAM", shown)
+    if found.get("everything"):
+        return ("RIGHT" if kind == "all" else "TEAM"), "ALL"
+    if not given:
+        if kind == "none":
+            return "RIGHT", "NONE"
+        return "TEAM", "NONE"
+    if kind == "none":
+        return "WRONG", names
+    hit, miss = given & right, given - right
+    if not hit:
+        return "WRONG", names
+    if kind == "all" and len(hit) < 2:
+        return "EXTRA" if miss else "TEAM", names
+    return ("EXTRA" if miss else "RIGHT"), names
+
+
+async def main(name: str) -> None:
+    async with AsyncSessionLocal() as db:
+        business = (await db.execute(select(Business).where(Business.name == name))).scalars().first()
+        if business is None:
+            print(f"No business named {name!r}")
+            return
+        base = await ctx.build_anonymous(business.id, [], db)
+
+    rows, bank, products = ctx.lookup_items(base)
+    menu = kp._menu(rows, bank, products)
+    labels = {id(item): _norm(kp._label((group, item))) for group, item in menu.values()}
+    print(f"{business.name}: {len(menu)} items\n")
+
+    # The shortlist runs through the live code; only where its vectors are kept is swapped for memory, so nothing is saved.
+    texts = [kp._item_text(g, i) for g, i in menu.values()]
+    vectors = await embeddings._request(EMBED_MODEL, embeddings.MODELS[EMBED_MODEL], texts, False, 60)
+    held = {embeddings.key(EMBED_REF, t): v for t, v in zip(texts, vectors)}
+
+    async def stored(keys):
+        return {k: held[k] for k in keys if k in held}
+
+    embeddings._stored = stored
+    embeddings._start_fill = lambda ref, todo: None
+    live = router.live_for
+
+    def routes(with_search: bool):
+        return lambda task: (EMBED_REF if with_search else None) if task == embeddings.TASK else live(task)
+
+    async def ask(question, with_search: bool) -> tuple[dict, int]:
+        router.live_for = routes(with_search)
+        base.recent, base.picked, base.picked_for = _turns(question), None, None
+        paise = await kp.pick(base, timeout=kp.CHAT_TIMEOUT_S)
+        found = base.picked if base.picked is not None else _words(base, rows, bank, products)
+        return found, paise
+
+    ways = ["words", "whole", "shortlist"]
+    tally = {w: Counter() for w in ways}
+    spent = {w: 0 for w in ways}
+    for question, kind, pattern in QUESTIONS:
+        right = {i for i, text in labels.items() if pattern and re.search(pattern, text)} if kind != "none" else set()
+        shown_q = question[-1] if isinstance(question, tuple) else question
+        print(f"Q: {shown_q}")
+        if kind == "none":
+            print("   right answer: NONE")
+        elif right:
+            names = [t for i, t in labels.items() if i in right]
+            more = f" (+{len(names) - SHOWN_RIGHT} more)" if len(names) > SHOWN_RIGHT else ""
+            print(f"   right answer: {' | '.join(n[:34] for n in names[:SHOWN_RIGHT])}{more}" + ("  [or ALL]" if kind == "all" else ""))
+        else:
+            print("   right answer: MISSING (nothing on the list matches)")
+
+        base.recent = _turns(question)
+        results = {"words": (_words(base, rows, bank, products), 0)}
+        results["whole"] = await ask(question, False)
+        results["shortlist"] = await ask(question, True)
+        for way in ways:
+            found, paise = results[way]
+            result, given = _score(kind, right, found)
+            tally[way][result] += 1
+            spent[way] += paise
+            print(f"   {way:<9} {result:<5} Rs{paise / 100:.2f}  {given[:110]}")
+        print()
+
+    router.live_for = live
+    n = len(QUESTIONS)
+    print(f"Summary over {n} questions (RIGHT = the right answer; TEAM = goes to the team, nothing wrong said)")
+    print(f"  {'way':<10} {'RIGHT':>6} {'EXTRA':>6} {'TEAM':>6} {'WRONG':>6}   Rs a message (cached tokens at the full rate)")
+    for way in ways:
+        t = tally[way]
+        print(f"  {way:<10} {t['RIGHT']:>6} {t['EXTRA']:>6} {t['TEAM']:>6} {t['WRONG']:>6}   {spent[way] / 100 / n:.3f}")
+    print("\nCheck a few 'right answer' lines above: if a rule picked the wrong items, that question's score is wrong too.")
+
+
+if __name__ == "__main__":
+    asyncio.run(main(sys.argv[1] if len(sys.argv) > 1 else "agency"))
