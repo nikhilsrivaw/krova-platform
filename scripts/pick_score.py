@@ -126,8 +126,13 @@ def _turns(question) -> list[dict]:
     return [{"channel": "web", "direction": "inbound" if i % 2 == 0 else "outbound", "text": t} for i, t in enumerate(lines)]
 
 
-def _items(found: dict) -> list[dict]:
-    return found["rows"] + found["answers"] + found["products"]
+def _items(found: dict) -> list[tuple[str, dict]]:
+    return [(g, x) for g in ("rows", "answers", "products") for x in found[g]]
+
+
+def _id(group: str, item: dict) -> tuple[str, str]:
+    """An item told apart by its kind and name. Not by object: lookup_items builds the saved answers afresh each time."""
+    return group, _norm(kp._label((group, item)))
 
 
 def _words(base, rows, bank, products) -> dict:
@@ -139,8 +144,8 @@ def _words(base, rows, bank, products) -> dict:
 
 def _score(kind: str, right: set[int], found: dict) -> tuple[str, str]:
     """(result, what was given)."""
-    given = {id(x) for x in _items(found)}
-    names = " | ".join(kp._label(("answers" if "question" in x else "rows", x))[:34] for x in _items(found))
+    given = {_id(g, x) for g, x in _items(found)}
+    names = " | ".join(kp._label((g, x))[:34] for g, x in _items(found))
     if found.get("missing"):
         shown = f"MISSING: {found['missing']}"
         if kind == "item" and not right:
@@ -172,7 +177,7 @@ async def main(name: str) -> None:
 
     rows, bank, products = ctx.lookup_items(base)
     menu = kp._menu(rows, bank, products)
-    labels = {id(item): _norm(kp._label((group, item))) for group, item in menu.values()}
+    labels = {_id(group, item): _norm(kp._label((group, item))) for group, item in menu.values()}
     print(f"{business.name}: {len(menu)} items\n")
 
     # The shortlist runs through the live code; only where its vectors are kept is swapped for memory, so nothing is saved.
