@@ -342,6 +342,8 @@ class AgentContext:
     reply_language: str = "auto"
     # Set for a second try after a reply came back in the wrong script (shared/ai/reply_language.py).
     language_retry: bool = False
+    # Whose context this is - the saved-reply lookup (shared/ai/reply_cache.py) is scoped to it.
+    business_id: uuid.UUID | None = None
     # What shared/ai/knowledge_pick.py chose for the message in picked_for. None = it did not run, so words are matched.
     picked: dict | None = None
     picked_for: str | None = None
@@ -1176,6 +1178,7 @@ async def build(
         )
 
     return AgentContext(
+        business_id=business_id,
         business_name=business.name if business else "this business",
         vertical=business.vertical if business else "general",
         dna_summary=dna.summary if dna else None,
@@ -1366,6 +1369,7 @@ async def build_anonymous(
         )
 
     return AgentContext(
+        business_id=business_id,
         business_name=business.name if business else "this business",
         vertical=business.vertical if business else "general",
         dna_summary=dna.summary if dna else None,

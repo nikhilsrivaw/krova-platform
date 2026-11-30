@@ -20,7 +20,7 @@ import enum
 import uuid
 from datetime import datetime
 
-from sqlalchemy import Boolean, DateTime, ForeignKey, Index, Integer, LargeBinary, String, Text, func, text
+from sqlalchemy import Boolean, DateTime, Float, ForeignKey, Index, Integer, LargeBinary, String, Text, func, text
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.dialects.postgresql import UUID as PgUUID
 from sqlalchemy.orm import Mapped, mapped_column
@@ -123,4 +123,24 @@ class KnowledgeVector(Base):
 
     key: Mapped[str] = mapped_column(String(64), primary_key=True)
     vector: Mapped[bytes] = mapped_column(LargeBinary, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+
+
+class ReplyCacheEntry(Base):
+    """
+    A reply kept for a model input seen again the same day (shared/ai/reply_cache.py). `key` is a hash of the whole
+    input - business block, customer half, conversation, date - so only a byte-identical input finds it; `business_id`
+    is checked again on every read.
+    """
+
+    __tablename__ = "reply_cache"
+
+    key: Mapped[str] = mapped_column(String(64), primary_key=True)
+    business_id: Mapped[uuid.UUID] = mapped_column(
+        PgUUID(as_uuid=True), ForeignKey("businesses.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    reply: Mapped[str] = mapped_column(Text, nullable=False)
+    # The model's own confidence when it wrote the reply, so a reused one meets the same send gate.
+    confidence: Mapped[float] = mapped_column(Float, nullable=False, default=0.0, server_default="0")
+    hits: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())

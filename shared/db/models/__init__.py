@@ -84,7 +84,7 @@ from shared.db.models.intelligence import (
 from shared.db.models.draft import DraftAction, DraftStatus, MessageDraft
 from shared.db.models.flow import FlowSendLog, FlowStatus, WhatsAppFlow
 from shared.db.models.job import Job, JobStatus
-from shared.db.models.knowledge import KnowledgeItem, KnowledgeKind, KnowledgeSource, KnowledgeVector
+from shared.db.models.knowledge import KnowledgeItem, KnowledgeKind, KnowledgeSource, KnowledgeVector, ReplyCacheEntry
 from shared.db.models.number_request import NumberRequest, NumberRequestStatus, NumberRequestType
 from shared.db.models.support import SupportTicket, SupportTicketCategory, SupportTicketStatus
 from shared.db.models.order import AbandonedCheckout, Order, OrderStatus, ShippingConnection, StoreConnection
@@ -184,6 +184,7 @@ __all__ = [
     "KnowledgeKind",
     "KnowledgeSource",
     "KnowledgeVector",
+    "ReplyCacheEntry",
     "JobStatus",
     "ListingType",
     "Message",

@@ -38,7 +38,7 @@ from datetime import datetime, timedelta, timezone
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from shared.ai import auto_send_gate, bedrock_claude, client, context as ctx, knowledge_pick, providers, router, voice_guard
+from shared.ai import auto_send_gate, bedrock_claude, client, context as ctx, knowledge_pick, providers, reply_cache, router, voice_guard
 from shared.channels.whatsapp.carousel_media import clean_values as clean_carousel_values
 from shared.db.models import BusinessDNA
 from shared.utils.logging import get_logger
@@ -823,7 +823,42 @@ async def _routed_turns_voice(*, task: str, system: str, messages: list[dict], f
     return _Buffered(text, cost)
 
 
+def _start_acts_on_nothing(start: "ReplyStart") -> bool:
+    return start.action == "reply" and not any((
+        start.book_slot, start.book_doctor, start.book_property, start.book_token, start.requested_service,
+        start.cancel_booking, start.move_from, start.move_to, start.cancel_token, start.order_lines, start.pay,
+        start.cancel_order, start.wants_person,
+    ))
+
+
 async def stream_reply(agent_context: ctx.AgentContext):
+    """
+    _stream_reply, or - on the website chat only - the reply given today to exactly the same input
+    (shared/ai/reply_cache.py), at no cost. A call is never served a saved reply: it is spoken as it is written.
+    """
+    on_web = bool(agent_context.recent) and agent_context.recent[-1].get("channel") == "web"
+    saved_key = reply_cache.key(agent_context, "stream") if on_web else None
+    saved = await reply_cache.find(saved_key, getattr(agent_context, "business_id", None))
+    if saved:
+        yield ReplyStart(action="reply")
+        yield ReplyChunk(text=saved[0])
+        yield ReplyDone(gap=None, cost_paise=0)
+        return
+    start: ReplyStart | None = None
+    chunks: list[str] = []
+    async for event in _stream_reply(agent_context):
+        if isinstance(event, ReplyStart):
+            start = event
+        elif isinstance(event, ReplyChunk):
+            chunks.append(event.text)
+        elif isinstance(event, ReplyDone) and saved_key and start is not None and _start_acts_on_nothing(start)                 and not event.gap:
+            # Joined the way the website chat joins them (shared/channels/web/reply.py).
+            await reply_cache.keep(saved_key, getattr(agent_context, "business_id", None), " ".join(chunks).strip(),
+                                   agent_context.expected_script())
+        yield event
+
+
+async def _stream_reply(agent_context: ctx.AgentContext):
     """
     The streaming counterpart to draft_reply, for a live call only.
 
@@ -1316,7 +1351,41 @@ def _change_line(line: str, changes: dict) -> None:
             changes["order_lines"].append((name.strip()[:120], max(1, min(99, quantity))))
 
 
+SAVED_REPLY_REASON = "Same input as an earlier message today - the reply given then (shared/ai/reply_cache.py)."
+
+
+def _acts_on_nothing(draft: "Draft") -> bool:
+    """A plain reply: it books, orders, cancels, moves or shares nothing. Only these are saved for reuse."""
+    return draft.action == "reply" and bool(draft.message) and not any((
+        draft.book_slot, draft.book_doctor, draft.book_property, draft.book_token, draft.share_catalog,
+        draft.share_carousel, draft.share_carousel_values, draft.cancel_appointment_at, draft.reschedule_from,
+        draft.reschedule_to, draft.cancel_token, draft.order_items, draft.order_payment, draft.cancel_order,
+    ))
+
+
 async def draft_reply(
+    agent_context: ctx.AgentContext, *, fast: bool = False, cache: bool = False
+) -> Draft:
+    """
+    Decide what to say to this customer - or reuse the reply given today to exactly the same input
+    (shared/ai/reply_cache.py), which costs nothing. See _draft_reply for the model's own path.
+    """
+    saved_key = None if fast else reply_cache.key(agent_context, "draft")
+    saved = await reply_cache.find(saved_key, getattr(agent_context, "business_id", None))
+    if saved:
+        text, confidence = saved
+        return Draft(
+            action="reply", message=text, reasoning=SAVED_REPLY_REASON, gap=None, confidence=confidence,
+            cost_paise=0, context_message_ids=agent_context.context_message_ids,
+        )
+    draft = await _draft_reply(agent_context, fast=fast, cache=cache)
+    if saved_key and _acts_on_nothing(draft):
+        await reply_cache.keep(saved_key, getattr(agent_context, "business_id", None), draft.message, agent_context.expected_script(),
+                               draft.confidence)
+    return draft
+
+
+async def _draft_reply(
     agent_context: ctx.AgentContext, *, fast: bool = False, cache: bool = False
 ) -> Draft:
     """
