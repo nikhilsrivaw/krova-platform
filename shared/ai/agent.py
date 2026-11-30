@@ -884,7 +884,10 @@ async def _stream_reply(agent_context: ctx.AgentContext):
         yield ReplyDone(gap=None, cost_paise=0)
         return
 
-    pick_cost = await knowledge_pick.pick(agent_context)
+    on_call = not (bool(agent_context.recent) and agent_context.recent[-1].get("channel") == "web")
+    pick_cost = await knowledge_pick.pick(
+        agent_context, task=knowledge_pick.VOICE_TASK if on_call else knowledge_pick.TASK
+    )
     missing = knowledge_pick.missing_fact(agent_context)
     if missing:
         # Nothing on file gives what they asked, so nothing is written for the model to get wrong (knowledge_pick).
@@ -1417,7 +1420,8 @@ async def _draft_reply(
         )
 
     pick_cost = await knowledge_pick.pick(
-        agent_context, timeout=knowledge_pick.CALL_TIMEOUT_S if fast else knowledge_pick.CHAT_TIMEOUT_S
+        agent_context, timeout=knowledge_pick.CALL_TIMEOUT_S if fast else knowledge_pick.CHAT_TIMEOUT_S,
+        task=knowledge_pick.VOICE_TASK if fast else knowledge_pick.TASK,
     )
     missing = knowledge_pick.missing_fact(agent_context)
     if missing:

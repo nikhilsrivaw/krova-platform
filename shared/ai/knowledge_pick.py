@@ -33,6 +33,9 @@ TASK = "knowledge_pick"
 # cannot be read). Set both routes to pick with a cheap model at about a third of the price and still keep the stronger
 # model's judgement on the questions that would otherwise go to the team. Off with no AI_LIVE_ROUTES entry.
 CHECK_TASK = "knowledge_pick_check"
+# A phone call's pick, where AI_LIVE_ROUTES names one; else the call uses `knowledge_pick` like every chat. Calls are
+# paid per minute by the business, so they can keep the stronger model while chats move to a cheaper one.
+VOICE_TASK = "knowledge_pick_voice"
 # For models that think before answering (gpt-oss): "low" keeps a pick under the time limit and its cost down.
 REASONING_EFFORT = "low"
 # The second opinion is asked only with at least this much of the time limit left.
@@ -303,9 +306,12 @@ async def _shortlist(menu: dict[str, tuple[str, dict]], rows: list[dict], bank: 
     return {str(i): items[n] for i, n in enumerate(sorted(keep), start=1)}
 
 
-async def pick(agent_context: Any, *, timeout: float = CALL_TIMEOUT_S) -> int:
-    """Sets agent_context.picked for this message when a pick worked, else leaves word matching in charge. Returns its cost."""
-    route = router.live_for(TASK)
+async def pick(agent_context: Any, *, timeout: float = CALL_TIMEOUT_S, task: str = TASK) -> int:
+    """
+    Sets agent_context.picked for this message when a pick worked, else leaves word matching in charge. Returns its cost.
+    `task` is VOICE_TASK on a phone call: its own route when one is set, else the chat's.
+    """
+    route = (router.live_for(task) if task != TASK else None) or router.live_for(TASK)
     if route is None:
         return 0
     last = (agent_context.last_inbound() or "").strip()
@@ -329,7 +335,7 @@ async def pick(agent_context: Any, *, timeout: float = CALL_TIMEOUT_S) -> int:
     loop = asyncio.get_running_loop()
     deadline = started + timeout
     prompt = _prompt(menu, agent_context.recent, known)
-    answer = await _ask(route, prompt, max(deadline - loop.time(), MIN_PICK_S), TASK)
+    answer = await _ask(route, prompt, max(deadline - loop.time(), MIN_PICK_S), task)
     if answer is None:
         return 0
     paise = answer.cost_paise

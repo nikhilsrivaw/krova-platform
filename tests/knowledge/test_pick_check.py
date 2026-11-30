@@ -163,3 +163,19 @@ def test_question_words_are_seen(said):
 @pytest.mark.parametrize("said", ["namaste ji", "ok thank you", "admission form ka link bhejo", "kyunki"])
 def test_plain_messages_are_not_questions(said):
     assert not kp._ASKS.search(said)
+
+
+# ---- a phone call keeps its own pick model ---------------------------------------------------------------------------
+
+def test_a_call_uses_the_voice_pick_route(setup, monkeypatch):
+    monkeypatch.setattr(router, "live_for", lambda task: {kp.TASK: CHEAP, kp.VOICE_TASK: STRONG}.get(task))
+    setup.answers = {STRONG: "LANGUAGE: Hindi\nNONE"}
+    asyncio.run(kp.pick(_ctx("hello ji"), task=kp.VOICE_TASK))
+    assert [r for r, _ in setup.asked] == [STRONG]
+
+
+def test_a_call_with_no_voice_route_uses_the_chat_pick(setup, monkeypatch):
+    monkeypatch.setattr(router, "live_for", lambda task: {kp.TASK: CHEAP}.get(task))
+    setup.answers = {CHEAP: "LANGUAGE: Hindi\nNONE"}
+    asyncio.run(kp.pick(_ctx("hello ji"), task=kp.VOICE_TASK))
+    assert [r for r, _ in setup.asked] == [CHEAP]
