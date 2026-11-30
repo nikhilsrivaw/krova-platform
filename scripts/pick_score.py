@@ -21,9 +21,12 @@ Results:
   TEAM      nothing given although the answer is on file - the question goes to the team, nothing wrong is said;
   WRONG     only wrong items, or items for a question with no answer on file.
 
-Read-only: nothing is saved and no reply is sent. Costs about Rs 30 of model calls. Run on the server:
+It also runs the shortlist with cheaper pick models (CHEAPER_PICK_MODELS, or the models named after the business).
+
+Read-only: nothing is saved and no reply is sent. Costs about Rs 35 of model calls. Run on the server:
 
     docker compose -f docker-compose.prod.yml exec -T app python - agency < scripts/pick_score.py
+    docker compose -f docker-compose.prod.yml exec -T app python - agency bedrock:google.gemma-3-27b-it < scripts/pick_score.py
 """
 
 import asyncio
@@ -43,6 +46,15 @@ from shared.verticals import knowledge_lookup
 
 EMBED_REF = "bedrock:amazon.titan-embed-text-v2:0"
 EMBED_MODEL = "amazon.titan-embed-text-v2:0"
+# Cheaper models tried on the shortlist (Mumbai input $/M: Mistral Large 3 0.59 live; these 0.11-0.27). Name others after
+# the business on the command line to try those instead.
+CHEAPER_PICK_MODELS = [
+    "bedrock:mistral.ministral-3-14b-instruct",
+    "bedrock:mistral.ministral-3-8b-instruct",
+    "bedrock:google.gemma-3-27b-it",
+    "bedrock:google.gemma-3-12b-it",
+    "bedrock:openai.gpt-oss-120b",
+]
 
 # (question, kind, pattern). A question is a string, or a tuple of turns (student, college, student...).
 # Patterns are read against an item's name or question, lower-cased with dots taken out ("B.Sc." -> "bsc").
@@ -167,7 +179,13 @@ def _score(kind: str, right: set[int], found: dict) -> tuple[str, str]:
     return ("EXTRA" if miss else "RIGHT"), names
 
 
-async def main(name: str) -> None:
+def _short_name(model: str) -> str:
+    """"bedrock:mistral.ministral-3-14b-instruct" -> "s:ministral-3-14b": the shortlist, picked by that model."""
+    tail = model.split(":", 1)[-1].split(".", 1)[-1]
+    return "s:" + tail.replace("-instruct", "").replace("-it", "")[:16]
+
+
+async def main(name: str, candidates: list[str]) -> None:
     async with AsyncSessionLocal() as db:
         business = (await db.execute(select(Business).where(Business.name == name))).scalars().first()
         if business is None:
@@ -192,17 +210,24 @@ async def main(name: str) -> None:
     embeddings._start_fill = lambda ref, todo: None
     live = router.live_for
 
-    def routes(with_search: bool):
-        return lambda task: (EMBED_REF if with_search else None) if task == embeddings.TASK else live(task)
+    def routes(with_search: bool, pick_model: str | None):
+        def route(task):
+            if task == embeddings.TASK:
+                return EMBED_REF if with_search else None
+            if task == kp.TASK and pick_model:
+                return pick_model
+            return live(task)
+        return route
 
-    async def ask(question, with_search: bool) -> tuple[dict, int]:
-        router.live_for = routes(with_search)
+    async def ask(question, with_search: bool, pick_model: str | None = None) -> tuple[dict, int]:
+        router.live_for = routes(with_search, pick_model)
         base.recent, base.picked, base.picked_for = _turns(question), None, None
         paise = await kp.pick(base, timeout=kp.CHAT_TIMEOUT_S)
         found = base.picked if base.picked is not None else _words(base, rows, bank, products)
         return found, paise
 
-    ways = ["words", "whole", "shortlist"]
+    cheaper = {_short_name(m): m for m in candidates}
+    ways = ["words", "whole", "shortlist", *cheaper]
     tally = {w: Counter() for w in ways}
     spent = {w: 0 for w in ways}
     for question, kind, pattern in QUESTIONS:
@@ -222,23 +247,25 @@ async def main(name: str) -> None:
         results = {"words": (_words(base, rows, bank, products), 0)}
         results["whole"] = await ask(question, False)
         results["shortlist"] = await ask(question, True)
+        for way, model in cheaper.items():
+            results[way] = await ask(question, True, model)
         for way in ways:
             found, paise = results[way]
             result, given = _score(kind, right, found)
             tally[way][result] += 1
             spent[way] += paise
-            print(f"   {way:<9} {result:<5} Rs{paise / 100:.2f}  {given[:110]}")
+            print(f"   {way:<18} {result:<5} Rs{paise / 100:.2f}  {given[:105]}")
         print()
 
     router.live_for = live
     n = len(QUESTIONS)
     print(f"Summary over {n} questions (RIGHT = the right answer; TEAM = goes to the team, nothing wrong said)")
-    print(f"  {'way':<10} {'RIGHT':>6} {'EXTRA':>6} {'TEAM':>6} {'WRONG':>6}   Rs a message (cached tokens at the full rate)")
+    print(f"  {'way':<18} {'RIGHT':>6} {'EXTRA':>6} {'TEAM':>6} {'WRONG':>6}   Rs a message (cached tokens at the full rate)")
     for way in ways:
         t = tally[way]
-        print(f"  {way:<10} {t['RIGHT']:>6} {t['EXTRA']:>6} {t['TEAM']:>6} {t['WRONG']:>6}   {spent[way] / 100 / n:.3f}")
+        print(f"  {way:<18} {t['RIGHT']:>6} {t['EXTRA']:>6} {t['TEAM']:>6} {t['WRONG']:>6}   {spent[way] / 100 / n:.3f}")
     print("\nCheck a few 'right answer' lines above: if a rule picked the wrong items, that question's score is wrong too.")
 
 
 if __name__ == "__main__":
-    asyncio.run(main(sys.argv[1] if len(sys.argv) > 1 else "agency"))
+    asyncio.run(main(sys.argv[1] if len(sys.argv) > 1 else "agency", sys.argv[2:] or CHEAPER_PICK_MODELS))
