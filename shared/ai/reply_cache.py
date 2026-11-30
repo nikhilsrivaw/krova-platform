@@ -24,6 +24,7 @@ On any failure (no table yet, the database busy) the model is asked as usual. RE
 import hashlib
 import random
 import uuid
+from types import SimpleNamespace
 from datetime import datetime, timedelta, timezone
 
 from shared.config.settings import settings
@@ -73,7 +74,10 @@ async def find(cache_key: str | None, business_id: uuid.UUID | None) -> tuple[st
                 return None
             await db.execute(update(ReplyCacheEntry).where(ReplyCacheEntry.key == cache_key).values(hits=ReplyCacheEntry.hits + 1))
             await db.commit()
-            logger.info("ai_usage task=reply_saved business=%s cost_paise=0", business_id)
+            from shared.ai import client
+
+            # An ai_usage line like any call's, so scripts/ai_usage_report.py counts the replies that cost nothing.
+            client._log_usage("reply_saved", "saved", SimpleNamespace(input_tokens=0, output_tokens=0), 0)
             return row.reply, float(row.confidence)
     except Exception as exc:  # noqa: BLE001 - a failed lookup asks the model, never loses the reply
         logger.warning("saved reply lookup failed (%s)", type(exc).__name__)

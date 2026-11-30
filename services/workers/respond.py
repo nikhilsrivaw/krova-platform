@@ -353,7 +353,7 @@ async def draft_for_message(message_id: uuid.UUID, db: AsyncSession) -> MessageD
 
     # A plain "thanks" or 👍 ends a chat: nothing to answer, so no AI call is made for it (shared/ai/triage.py).
     if triage.needs_no_reply(message.content, message.media):
-        logger.info("no reply needed for message %s", message_id)
+        logger.info("ai_usage task=reply_skipped model=none in=0 out=0 cache_read=0 cache_write=0 cost_paise=0")
         return None
 
     # "Team se baat karni hai" / "call me back": it goes to Talk to team for whoever is free - not an escalation, and
