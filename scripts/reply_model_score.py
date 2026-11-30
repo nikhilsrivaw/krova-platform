@@ -10,15 +10,20 @@ by eye against the facts. A model that fails is shown as FAILED - it does not fa
 Ways: a model ref, optionally with "@low"/"@medium" (thinking effort, for gpt-oss). Default: MiniMax (live) against
 gpt-oss-120b at low and medium.
 
+With "web" after the business name it scores the website chat reply instead (agent._buffered_voice with SYSTEM_STREAM,
+the reply_web path): Mistral Large 3 (live) against gpt-oss-120b and MiniMax.
+
 Read-only: nothing is saved and nothing is sent. Costs about Rs 15. Run on the server:
 
     docker compose -f docker-compose.prod.yml exec -T app python - agency < scripts/reply_model_score.py
+    docker compose -f docker-compose.prod.yml exec -T app python - agency web < scripts/reply_model_score.py
 """
 
 import asyncio
 import sys
 import time
 from collections import Counter
+from types import SimpleNamespace
 
 from sqlalchemy import select
 
@@ -32,6 +37,11 @@ WAYS = [
     "bedrock:minimax.minimax-m2.5",
     "bedrock:openai.gpt-oss-120b@low",
     "bedrock:openai.gpt-oss-120b@medium",
+]
+WEB_WAYS = [
+    "bedrock:mistral.mistral-large-3-675b-instruct",
+    "bedrock:openai.gpt-oss-120b",
+    "bedrock:minimax.minimax-m2.5",
 ]
 
 # A question is a string, or a tuple of turns (student, college, student...).
@@ -63,10 +73,25 @@ QUESTIONS = [
 ]
 
 
+CHANNEL = {"now": "whatsapp"}
+
+
 def _turns(question) -> list[dict]:
     lines = question if isinstance(question, tuple) else (question,)
-    return [{"channel": "whatsapp", "direction": "inbound" if i % 2 == 0 else "outbound", "text": t}
+    return [{"channel": CHANNEL["now"], "direction": "inbound" if i % 2 == 0 else "outbound", "text": t}
             for i, t in enumerate(lines)]
+
+
+async def _web_reply(model: str, c) -> SimpleNamespace:
+    """The website reply as the widget gets it: REPLY / ESCALATE, then the words, after the voice guard."""
+    done = await agent._buffered_voice(model, c, "reply_web")
+    head, _, body = (done._text or "").strip().partition("\n")
+    action = "escalate" if head.strip().upper().startswith("ESCALATE") else "reply"
+    if done._text == agent.GUARD_FALLBACK_REPLY:
+        action = "guarded"
+    body = body.strip() or (done._text if action == "guarded" else "")
+    return SimpleNamespace(action=action, message=body if action != "escalate" else None,
+                           gap=body if action == "escalate" else None, reasoning="")
 
 
 def _parse(way: str) -> tuple[str, str | None]:
@@ -112,7 +137,7 @@ async def main(name: str, ways: list[str]) -> None:
     real_log = client._log_usage
 
     def log(task, model, usage, paise):
-        if task == "reply_text":
+        if task in ("reply_text", "reply_web"):
             spent.append((model, paise, int(getattr(usage, "output_tokens", 0) or 0)))
         real_log(task, model, usage, paise)
 
@@ -149,7 +174,7 @@ async def main(name: str, ways: list[str]) -> None:
                 spent.clear()
                 began = time.monotonic()
                 try:
-                    draft = await agent._draft_reply(c)
+                    draft = await (_web_reply(model, c) if CHANNEL["now"] == "web" else agent._draft_reply(c))
                 except Exception as exc:  # noqa: BLE001 - a failure is a result
                     took[way] += time.monotonic() - began
                     tally[way]["FAILED"] += 1
@@ -163,7 +188,10 @@ async def main(name: str, ways: list[str]) -> None:
                 tags = []
                 if len(spent) > 1:
                     tags.append("asked twice (wrong script first)")
-                if draft.gap == agent.NUMBER_NOT_ON_FILE:
+                if draft.action == "guarded":
+                    tags.append("GUARD: a fact not on file, holding line sent")
+                    tally[way]["guarded"] += 1
+                if draft.gap and agent.NUMBER_NOT_ON_FILE in draft.gap:
                     tags.append("STOPPED: number not on file")
                     tally[way]["made-up number"] += 1
                 if draft.action == "reply" and reply_language.mismatched(draft.message, want):
@@ -184,11 +212,14 @@ async def main(name: str, ways: list[str]) -> None:
         t = tally[way]
         written = t["reply"] + t["escalate"] + t["no_action"] + t["FAILED"]
         print(f"  {_short(way):<20} reply {t['reply']:>2}  escalate {t['escalate']:>2}  no_action {t['no_action']:>2}  "
-              f"FAILED {t['FAILED']:>2}  wrong script {t['wrong script']:>2}  made-up number {t['made-up number']:>2}  "
+              f"FAILED {t['FAILED']:>2}  guarded {t['guarded']:>2}  wrong script {t['wrong script']:>2}  made-up number {t['made-up number']:>2}  "
               f"| Rs/reply {cost[way] / 100 / max(written, 1):.3f}  avg {took[way] / max(written, 1):.1f}s  "
               f"avg out {out[way] // max(written, 1)} tokens")
     print("\nRead the replies above against the 'on file' lines: a fact in a reply that is not on file is a made-up fact.")
 
 
 if __name__ == "__main__":
-    asyncio.run(main(sys.argv[1] if len(sys.argv) > 1 else "agency", sys.argv[2:] or WAYS))
+    args = sys.argv[2:]
+    if args[:1] == ["web"]:
+        CHANNEL["now"], args = "web", args[1:]
+    asyncio.run(main(sys.argv[1] if len(sys.argv) > 1 else "agency", args or (WEB_WAYS if CHANNEL["now"] == "web" else WAYS)))
