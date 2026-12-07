@@ -58,6 +58,12 @@ class ModelSpec:
     # Takes a per-request "reasoning_effort" (low / medium / high). Only models known to accept it get it: sent to one
     # that does not, an unknown field can fail the whole request.
     takes_effort: bool = False
+    # Offers Bedrock's "flex" service tier (lower priority when AWS is busy, priced below Standard). A route asks for it
+    # by ending in FLEX ("bedrock:openai.gpt-oss-120b~flex"); a model without it is sent on its normal tier.
+    takes_flex: bool = False
+    # Flex price as a share of the normal one, for the cost we log. 1.0 until the AWS bill shows the real share, so the
+    # logged cost is never below what is paid.
+    flex_price: float = 1.0
 
 
 @dataclass(frozen=True, slots=True)
@@ -160,6 +166,9 @@ PROVIDERS: dict[str, Provider] = {
                 reasoning_headroom=2000,
                 # Unset, it thinks at "medium": slower and more output tokens. The knowledge pick asks for "low".
                 takes_effort=True,
+                # Listed for Flex in AWS's Nov 2025 tier launch; whether the Mumbai mantle endpoint takes it is what
+                # scripts/flex_probe.py checks.
+                takes_flex=True,
             )),
             # Mistral Ministral 3, Mumbai on-demand (AWS pricing page). Small instruct models.
             ("mistral.ministral-3-14b-instruct", ModelSpec(
@@ -207,6 +216,9 @@ def strip_thinking(text: str) -> str:
 
 class ProviderRefused(Exception):
     """The route names a provider that is unknown, unapproved, or can't do this request."""
+
+
+FLEX = "~flex"
 
 
 def parse_ref(ref: str) -> tuple[str, str]:
@@ -297,13 +309,26 @@ async def call(ref: str, request: dict[str, Any], *, timeout: float = 120.0) -> 
     if not key:
         raise ProviderRefused(f"{provider.key_setting} is not set")
 
+    flex = model.endswith(FLEX)
+    model = model[: -len(FLEX)] if flex else model
     body = _translate(request, model, provider)
     spec = _spec(provider, model)
+    flex = flex and spec.takes_flex
+    if flex:
+        body["service_tier"] = "flex"
     headers = {h: v.format(key=key) for h, v in provider.headers}
     async with httpx.AsyncClient(timeout=timeout) as http:
         response = await http.post(f"{provider.base_url}{spec.path}", json=body, headers=headers)
+        if flex and response.status_code >= 400 and response.status_code not in (401, 403):
+            # Flex turned down (not offered here, or AWS too busy for it): the same request on the normal tier, once.
+            logger.warning("flex tier refused for %s (HTTP %s) - sent on the standard tier", ref, response.status_code)
+            body.pop("service_tier")
+            flex = False
+            response = await http.post(f"{provider.base_url}{spec.path}", json=body, headers=headers)
     response.raise_for_status()
     data = response.json()
+    if flex and str(data.get("service_tier") or "flex").lower() not in ("flex",):
+        flex = False  # the answer says it ran on another tier, so it is priced as that
 
     choice = (data.get("choices") or [{}])[0]
     message = choice.get("message") or {}
@@ -332,6 +357,8 @@ async def call(ref: str, request: dict[str, Any], *, timeout: float = 120.0) -> 
     completion = int(raw.get("completion_tokens") or 0)
     rate_in, rate_cached, rate_out = spec.pricing
     rupees = ((prompt - cached) * rate_in + cached * rate_cached + completion * rate_out) / 1_000_000
+    if flex:
+        rupees *= spec.flex_price
     return ProviderAnswer(
         tool_input=tool_input,
         text=strip_thinking(message.get("content") or ""),
