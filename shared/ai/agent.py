@@ -444,7 +444,11 @@ _FEATURE_RULES = (
 
 def text_rules(agent_context) -> str:
     """SYSTEM for this business: the paragraphs about features it does not use are left out. The call keeps SYSTEM_STREAM."""
+    from shared.config.settings import settings
+
     rules = SYSTEM
+    if not settings.reply_prompt_trim:
+        return rules
     for paragraph, field_name in _FEATURE_RULES:
         if not _usable(field_name, agent_context):
             rules = rules.replace(paragraph + "\n\n", "", 1)
@@ -649,6 +653,10 @@ never done here: choose ESCALATE and name the request."""
 
 def web_rules(agent_context) -> str:
     """The website chat's system prompt: this business's text rules, then the chat-box format."""
+    from shared.config.settings import settings
+
+    if not settings.reply_prompt_trim:
+        return SYSTEM_STREAM
     rules = text_rules(agent_context) + WEB_FORMAT
     if any(_usable(f, agent_context) for f in ("book_slot", "book_property", "book_token")):
         rules += WEB_BOOKING

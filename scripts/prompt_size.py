@@ -16,6 +16,7 @@ import sys
 from sqlalchemy import select
 
 from shared.ai import agent
+from shared.config.settings import settings
 from shared.ai import context as ctx
 from shared.db.models import Business
 from shared.db.session import AsyncSessionLocal
@@ -43,6 +44,7 @@ async def main(name: str) -> None:
             return
         c = await ctx.build_anonymous(business.id, [{"channel": "whatsapp", "direction": "inbound", "text": SAMPLE}], db)
 
+    settings.reply_prompt_trim = True  # show the trimmed sizes even while the switch is off
     business_block = c.render_business()
     live = c.render_live()
     conversation = c.render_conversation()

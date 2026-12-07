@@ -188,6 +188,9 @@ class Settings(BaseSettings):
     reply_gather_seconds: float = Field(default=4.0, alias="REPLY_GATHER_SECONDS")
     # Reuse a reply when the model would read exactly the same input again the same day (shared/ai/reply_cache.py).
     reply_cache_enabled: bool = Field(default=True, alias="REPLY_CACHE_ENABLED")
+    # Text replies get only the rules for features the business uses, and the website chat its own rules instead of the
+    # phone call's (shared/ai/agent.py text_rules / web_rules). Off until scripts/reply_model_score.py "#old" is checked.
+    reply_prompt_trim: bool = Field(default=False, alias="REPLY_PROMPT_TRIM")
     # Non-Anthropic providers allowed to receive customer conversations,
     # comma-separated ("sarvam,gemini"). Add one only after its training
     # opt-out, DPA and sub-processor listing are confirmed - see

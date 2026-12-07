@@ -10,7 +10,15 @@ from types import SimpleNamespace
 os.environ.setdefault("DATABASE_URL", "postgresql+asyncpg://test:test@localhost/test")
 os.environ.setdefault("JWT_SECRET", "test-secret")
 
+import pytest  # noqa: E402
+
 from shared.ai import agent, client, providers  # noqa: E402
+from shared.config.settings import settings  # noqa: E402
+
+
+@pytest.fixture(autouse=True)
+def _trim_on(monkeypatch):
+    monkeypatch.setattr(settings, "reply_prompt_trim", True)
 
 
 def _business(**over):
@@ -44,6 +52,11 @@ def test_a_feature_in_use_keeps_its_rule():
     assert SHIFTS in agent.text_rules(_business(open_shifts="Morning"))
     assert CATALOG in agent.text_rules(_business(capabilities=["order_sync"]))
     assert CAROUSEL in agent.text_rules(_business(instagram_carousels=[{"name": "x"}]))
+
+
+def test_the_switch_off_sends_the_prompts_as_before(monkeypatch):
+    monkeypatch.setattr(settings, "reply_prompt_trim", False)
+    assert agent.text_rules(_business()) == agent.SYSTEM and agent.web_rules(_business()) == agent.SYSTEM_STREAM
 
 
 def test_a_context_missing_an_attribute_keeps_everything():
