@@ -279,18 +279,19 @@ _FIELD_NEEDS = {
 }
 
 
+def _usable(name: str, agent_context) -> bool:
+    """Whether this business and conversation can use a reply field. Any doubt keeps it."""
+    need = _FIELD_NEEDS.get(name)
+    try:
+        return need is None or bool(need(agent_context))
+    except Exception:  # noqa: BLE001 - a context without the attribute keeps the field
+        return True
+
+
 def reply_tool(agent_context) -> dict:
     """REPLY_TOOL with only the fields this business and conversation can use. Any doubt keeps the field."""
     props = REPLY_TOOL["input_schema"]["properties"]
-    keep = {}
-    for name, schema in props.items():
-        need = _FIELD_NEEDS.get(name)
-        try:
-            usable = need is None or need(agent_context)
-        except Exception:  # noqa: BLE001 - a context without the attribute keeps the field
-            usable = True
-        if usable:
-            keep[name] = schema
+    keep = {name: schema for name, schema in props.items() if _usable(name, agent_context)}
     return {**REPLY_TOOL, "input_schema": {**REPLY_TOOL["input_schema"], "properties": keep}}
 
 
@@ -421,6 +422,33 @@ English the way most conversations in this market actually happen, reply \
 the same way - naturally code-mixed, not forced into pure English or \
 transliterated textbook Hindi. Match their script too: Devanagari gets \
 Devanagari back, Roman-script Hindi gets Roman-script Hindi back."""
+
+
+def _paragraph(start: str) -> str:
+    """The one paragraph of SYSTEM that begins with `start` (an import error if the wording above changes)."""
+    found = [p for p in SYSTEM.split("\n\n") if p.startswith(start)]
+    assert len(found) == 1, start
+    return found[0]
+
+
+# Paragraphs of SYSTEM that only matter to a business using that feature, by the reply field they explain. Every text
+# reply pays for the whole of SYSTEM, so a college with no slots, shifts, catalog or carousels is not sent their rules.
+# The field test is reply_tool's own, so a paragraph goes only when its field is gone from the tool too.
+_FEATURE_RULES = (
+    (_paragraph("If the business details list real current availability"), "book_slot"),
+    (_paragraph("If the business details list which shifts are open"), "book_token"),
+    (_paragraph("If the business details mention a connected product catalog"), "share_catalog"),
+    (_paragraph("If the business details list Available Instagram carousels"), "share_carousel"),
+)
+
+
+def text_rules(agent_context) -> str:
+    """SYSTEM for this business: the paragraphs about features it does not use are left out. The call keeps SYSTEM_STREAM."""
+    rules = SYSTEM
+    for paragraph, field_name in _FEATURE_RULES:
+        if not _usable(field_name, agent_context):
+            rules = rules.replace(paragraph + "\n\n", "", 1)
+    return rules
 
 
 SYSTEM_STREAM = SYSTEM + """
@@ -565,6 +593,68 @@ REPLY
 
 Caller: "Thanks, bye"
 NOACTION"""
+
+
+# The website chat box. It used to be sent SYSTEM_STREAM - written for a phone call ("one short sentence, spoken", "never
+# give a web link", the caller-on-the-line rules and examples), about 1,900 tokens more than the chat needs on every
+# message. Same output format as SYSTEM_STREAM, so _stream_reply reads it unchanged; only what a chat box needs.
+WEB_FORMAT = """
+
+This conversation is the chat box on the business's website - the visitor is waiting on the page. The rules above name \
+tool fields (action, gap, book_slot and so on); here you write plain text instead, in exactly this format, nothing \
+else, no markdown, no preamble:
+
+The first line is exactly one word: REPLY, ESCALATE, NOACTION, or PERSON.
+
+PERSON when the visitor asks to talk to a person - a team member, the owner, a manager, a human, "kisi se baat \
+karao", in any words or language. Nothing else follows; KROVA itself tells the team. A question about the team ("how \
+big is your team?") is not PERSON.
+
+If REPLY: a blank line, then the reply itself - one to three short sentences of plain text. Nothing after it.
+
+If ESCALATE: a blank line, then one short phrase naming exactly what you did not know (five words or fewer) - not a \
+sentence, just the missing fact, e.g. "hostel fee" or "Sunday opening hours".
+
+If NOACTION: nothing else follows. Only for a message that needs no reply at all - a "thanks", a goodbye. A greeting or \
+a question always gets a REPLY, even one asked before.
+
+Answer from the business details and knowledge whenever they contain the answer, even if the visitor words the question \
+differently. A general question such as what the business offers or does is answered from that knowledge, not \
+escalated. ESCALATE only when the answer is genuinely not in what you were given.
+
+A web link written in the details may be given exactly as written; never make one up or change it.
+
+Never promise that someone will call, message or contact them, and never say you are passing them on: if they want the \
+team, choose PERSON.
+
+If the visitor says they have a booking, order or payment that is not in the details, do not accept it as true: say you \
+cannot see it and choose ESCALATE."""
+
+WEB_BOOKING = """
+
+When you book, write these lines between REPLY and the blank line, following the same booking rules above: \
+BOOK_SLOT=<ISO 8601 datetime>, BOOK_DOCTOR=<name>, BOOK_PROPERTY=<name>, BOOK_TOKEN=<shift name> (never BOOK_TOKEN \
+alongside BOOK_SLOT)."""
+
+WEB_CHANGES = """
+
+Changes the visitor asks for use these lines between REPLY and the blank line, and only when 'What you can do here' in \
+the details lists that change: CANCEL_BOOKING=<the booking's ISO time exactly as under their upcoming bookings>; \
+MOVE_FROM=<that booking's ISO time> with MOVE_TO=<a new ISO time exactly as offered for its provider>; \
+CANCEL_TOKEN=yes; one ORDER=<quantity> x <product name exactly as under the matching products> line per product, plus \
+PAY=cod or PAY=link; CANCEL_ORDER=<order number, or latest>. Write the line as soon as they ask - KROVA asks them to \
+confirm and does it only after a yes, so your reply must never say it is already done. A change that is not listed is \
+never done here: choose ESCALATE and name the request."""
+
+
+def web_rules(agent_context) -> str:
+    """The website chat's system prompt: this business's text rules, then the chat-box format."""
+    rules = text_rules(agent_context) + WEB_FORMAT
+    if any(_usable(f, agent_context) for f in ("book_slot", "book_property", "book_token")):
+        rules += WEB_BOOKING
+    if getattr(agent_context, "actions", None):
+        rules += WEB_CHANGES
+    return rules
 
 
 # The owner voice interface's own persona - a business owner checking on
@@ -742,9 +832,10 @@ async def _buffered_voice(route: str, agent_context: ctx.AgentContext, task: str
     holding line instead - the guard runs before anything is spoken.
     """
     start = time.perf_counter()
+    system = web_rules(agent_context) if task == "reply_web" else SYSTEM_STREAM
     answer = await providers.call(
         route,
-        {"system": SYSTEM_STREAM, "messages": [{"role": "user", "content": _voice_prompt(agent_context)}],
+        {"system": system, "messages": [{"role": "user", "content": _voice_prompt(agent_context)}],
          "max_tokens": 300},
     )
     logger.info("voice reply from %s in %.2fs", route, time.perf_counter() - start)
@@ -1455,7 +1546,7 @@ async def _draft_reply(
 
     tool = reply_tool(agent_context)
     completion = await client.complete(
-        system=SYSTEM,
+        system=text_rules(agent_context),
         messages=[{
             "role": "user",
             "content": [business_block, {"type": "text", "text": prompt}],
@@ -1476,7 +1567,7 @@ async def _draft_reply(
     if not fast and result.get("action") == "reply" and reply_language.mismatched(result.get("message"), want):
         logger.info("reply came back in the wrong script (want %s) - asking again", want)
         again = await client.complete(
-            system=SYSTEM,
+            system=text_rules(agent_context),
             messages=[{
                 "role": "user",
                 "content": [business_block, {"type": "text", "text": f"{prompt}\n\n{reply_language.correction(want)}"}],

@@ -50,13 +50,19 @@ async def main(name: str) -> None:
     print(f"{business.name}: reply prompt for '{SAMPLE}'")
 
     _show("WhatsApp reply (reply_text)", [
-        ("rules (agent.SYSTEM)", agent.SYSTEM),
+        ("rules (agent.text_rules - SYSTEM trimmed to this business)", agent.text_rules(c)),
         ("reply tool (fields this business can use)", tool),
         ("business block (details + knowledge, same for every customer)", business_block),
         ("customer half (render_live)", live),
         ("conversation + what was looked up", conversation),
     ])
-    _show("Website / call reply (reply_web / reply_voice)", [
+    _show("Website reply (reply_web)", [
+        ("rules (agent.web_rules)", agent.web_rules(c)),
+        ("business block", business_block),
+        ("customer half", live),
+        ("conversation + what was looked up", conversation),
+    ])
+    _show("Call reply (reply_voice, unchanged)", [
         ("rules (agent.SYSTEM_STREAM)", agent.SYSTEM_STREAM),
         ("business block", business_block),
         ("customer half", live),

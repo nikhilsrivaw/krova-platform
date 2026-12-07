@@ -7,11 +7,12 @@ The pick runs once per question (live routes) and every model then answers from 
 reply model differs. Under each question the picked items are printed with what is on file, so each reply can be checked
 by eye against the facts. A model that fails is shown as FAILED - it does not fall back to Claude here.
 
-Ways: a model ref, optionally with "@low"/"@medium" (thinking effort, for gpt-oss). Default: MiniMax (live) against
-gpt-oss-120b at low and medium.
+Ways: a model ref, optionally with "@low"/"@medium" (thinking effort, for gpt-oss), and "#old" for the prompt as it
+was before it was trimmed per business (the whole of agent.SYSTEM; on the website, the phone call's SYSTEM_STREAM).
+Default: gpt-oss-120b (live) with the old prompt against the trimmed one.
 
 With "web" after the business name it scores the website chat reply instead (agent._buffered_voice with SYSTEM_STREAM,
-the reply_web path): Mistral Large 3 (live) against gpt-oss-120b and MiniMax.
+the reply_web path): gpt-oss-120b with the call's prompt (as before) against the website's own prompt.
 
 Read-only: nothing is saved and nothing is sent. Costs about Rs 15. Run on the server:
 
@@ -34,14 +35,12 @@ from shared.db.models import Business
 from shared.db.session import AsyncSessionLocal
 
 WAYS = [
-    "bedrock:minimax.minimax-m2.5",
-    "bedrock:openai.gpt-oss-120b@low",
-    "bedrock:openai.gpt-oss-120b@medium",
+    "bedrock:openai.gpt-oss-120b#old",
+    "bedrock:openai.gpt-oss-120b",
 ]
 WEB_WAYS = [
-    "bedrock:mistral.mistral-large-3-675b-instruct",
+    "bedrock:openai.gpt-oss-120b#old",
     "bedrock:openai.gpt-oss-120b",
-    "bedrock:minimax.minimax-m2.5",
 ]
 
 # A question is a string, or a tuple of turns (student, college, student...).
@@ -95,13 +94,13 @@ async def _web_reply(model: str, c) -> SimpleNamespace:
 
 
 def _parse(way: str) -> tuple[str, str | None]:
-    model, _, effort = way.partition("@")
+    model, _, effort = way.split("#")[0].partition("@")
     return model, effort or None
 
 
 def _short(way: str) -> str:
     model, effort = _parse(way)
-    return model.split(".", 1)[-1][:14] + (f"@{effort}" if effort else "")
+    return model.split(".", 1)[-1][:14] + (f"@{effort}" if effort else "") + (" old" if way.endswith("#old") else "")
 
 
 def _on_file(picked: dict | None) -> list[str]:
@@ -128,6 +127,7 @@ async def main(name: str, ways: list[str]) -> None:
         return real_translate(request, model, provider)
 
     providers._translate = translate
+    trimmed = (agent.text_rules, agent.web_rules)
 
     def no_claude():
         raise RuntimeError("the model failed; in this test there is no fall back to Claude")
@@ -170,7 +170,11 @@ async def main(name: str, ways: list[str]) -> None:
             want = c.expected_script()
             for way in ways:
                 model, effort["now"] = _parse(way)
-                router.live_for = (lambda m: (lambda task: m if task == "reply_text" else live(task)))(model)
+                if way.endswith("#old"):
+                    agent.text_rules, agent.web_rules = (lambda c: agent.SYSTEM), (lambda c: agent.SYSTEM_STREAM)
+                else:
+                    agent.text_rules, agent.web_rules = trimmed
+                router.live_for = (lambda m: (lambda task: m if task in ("reply_text", "reply_web") else live(task)))(model)
                 spent.clear()
                 began = time.monotonic()
                 try:
@@ -204,6 +208,7 @@ async def main(name: str, ways: list[str]) -> None:
             print()
 
     router.live_for = live
+    agent.text_rules, agent.web_rules = trimmed
     providers._translate = real_translate
     client._log_usage = real_log
     n = len(QUESTIONS)
