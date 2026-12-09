@@ -26,6 +26,7 @@ the answer translated back, so callers never know which model answered.
 
 import json
 import re
+import time
 from dataclasses import dataclass
 from types import SimpleNamespace
 from typing import Any
@@ -326,6 +327,7 @@ async def call(ref: str, request: dict[str, Any], *, timeout: float = 120.0) -> 
     if flex:
         body["service_tier"] = "flex"
     headers = {h: v.format(key=key) for h, v in provider.headers}
+    began = time.monotonic()
     async with httpx.AsyncClient(timeout=timeout) as http:
         response = await http.post(f"{provider.base_url}{spec.path}", json=body, headers=headers)
         if flex and response.status_code >= 400 and response.status_code not in (401, 403):
@@ -338,6 +340,7 @@ async def call(ref: str, request: dict[str, Any], *, timeout: float = 120.0) -> 
     data = response.json()
     if flex and str(data.get("service_tier") or "flex").lower() not in ("flex",):
         flex = False  # the answer says it ran on another tier, so it is priced as that
+    logger.info("model call %s took %.2fs tier=%s", ref, time.monotonic() - began, data.get("service_tier") or "-")
 
     choice = (data.get("choices") or [{}])[0]
     message = choice.get("message") or {}

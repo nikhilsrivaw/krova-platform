@@ -711,14 +711,21 @@ async def draft_for_message(message_id: uuid.UUID, db: AsyncSession) -> MessageD
         except Exception:
             logger.exception("hand to person failed business=%s customer=%s", message.business_id, message.customer_id)
 
+    # How long the customer waited, in two halves: the channel delivering the message to us (sent -> stored), and us
+    # (stored -> drafted: the reply gather, the queue, the pick and the reply model).
+    now = datetime.now(timezone.utc)
+    delivered = (message.created_at - message.occurred_at).total_seconds() if message.created_at and message.occurred_at else -1
+    ours = (now - message.created_at).total_seconds() if message.created_at else -1
     logger.info(
-        "drafted %s for business=%s customer=%s confidence=%.2f autonomy=%s status=%s",
+        "drafted %s for business=%s customer=%s confidence=%.2f autonomy=%s status=%s delivered_in=%.1fs drafted_in=%.1fs",
         proposal.action,
         message.business_id,
         message.customer_id,
         proposal.confidence,
         autonomy,
         draft.status.value,
+        delivered,
+        ours,
     )
     return draft
 
