@@ -80,7 +80,9 @@ async def _sleep_or_stop(seconds: float, stop: asyncio.Event) -> None:
         pass
 
 
-def run_worker_process(queue_name: str, handler: JobHandler, *, worker_name: str | None = None) -> None:
+def run_worker_process(
+    queue_name: str, handler: JobHandler, *, worker_name: str | None = None, idle_sleep: float = IDLE_SLEEP
+) -> None:
     """
     The `if __name__ == "__main__":` body every worker module used to
     duplicate: register SIGINT/SIGTERM to finish the job in hand rather than
@@ -98,4 +100,4 @@ def run_worker_process(queue_name: str, handler: JobHandler, *, worker_name: str
         except (ValueError, AttributeError):
             pass
 
-    asyncio.run(run_worker(queue_name, handler, worker_name=worker_name, stop=stop))
+    asyncio.run(run_worker(queue_name, handler, worker_name=worker_name, idle_sleep=idle_sleep, stop=stop))

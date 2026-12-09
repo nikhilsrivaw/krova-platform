@@ -763,4 +763,6 @@ async def _run_job(job: Job, db: AsyncSession) -> None:
 
 
 if __name__ == "__main__":
-    run_worker_process(QUEUE, _run_job, worker_name="draft_reply")
+    # A customer is waiting on this queue, so an idle worker looks again every half second, not every two (one small
+    # query each time). The reply gather (REPLY_GATHER_SECONDS) already holds every job back on purpose.
+    run_worker_process(QUEUE, _run_job, worker_name="draft_reply", idle_sleep=0.5)
