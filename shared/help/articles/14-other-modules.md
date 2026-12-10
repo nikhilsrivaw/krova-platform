@@ -25,7 +25,8 @@ Sidebar → Feedback. KROVA asks customers how it went and keeps what they say.
 - The page shows the last 30 days: average rating, how many answered, how many are still waiting for a round, happy and unhappy counts, a 1-5 breakdown, and every answer with its comment, how many times they were asked and whether they came from your list (filter: all answers, unhappy, happy, with a comment, still waiting).
 
 ## Signals
-What's worth knowing from conversations: complaints, churn risk, praise, competitor mentions, and depending on your business, feature requests, bugs, overdue follow-ups, uncollected reports, refunds owed, delivery risk. Dismiss, or "Create an automation" for signals like it.
+What's worth knowing right now, depending on your business: overdue follow-ups, uncollected reports, refunds owed, delivery risk, WhatsApp account health, a rising share of chats handed to the team. Dismiss, or "Create an automation" for signals like it.
+Read from conversations: complaints, churn risk, praise, competitor mentions, and for product businesses feature requests and bugs. [memory]
 
 ## Orders and Catalogue
 Orders page (Orders & products feature): orders from your Shopify store, so the AI can answer "where is my order". Connect Shopify with a webhook (Shopify Admin → Settings → Notifications → Webhooks, topics orders/create, orders/updated, orders/cancelled, plus checkouts/create and checkouts/update for abandoned carts) and paste its secret. Connect Shiprocket (email and password) to check delivery status and catch failed delivery attempts. COD orders can be confirmed on WhatsApp.

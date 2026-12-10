@@ -199,3 +199,12 @@ def test_thinking_is_never_shown_or_parsed():
     assert strip_thinking("<think>user wants {json}</think>\n Billing page → Wallet") == "Billing page → Wallet"
     assert strip_thinking("<THINK>never closed") == ""
     assert strip_thinking("plain") == "plain"
+
+
+def test_memory_lines_follow_the_switch():
+    on, off = buddy.articles(True), buddy.articles(False)
+    assert "Needs Review" in on and "Needs Review" not in off
+    assert "AI profile" in on and "AI profile" not in off
+    assert "churn risk" in on and "churn risk" not in off
+    assert "[memory]" not in on and "[memory]" not in off
+    assert "All Promises, Overdue, Owed to You, You Promised." in off  # the rest of the line stays

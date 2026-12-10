@@ -2,8 +2,8 @@
 
 ## Commitment Ledger
 Ledger page. The AI reads chats and calls and writes down promises: "I'll pay on Friday" (owed to you), "we'll deliver tomorrow" (you promised). Each has the amount, due date and the exact message it came from (Evidence).
-- Views: All Promises, Overdue, Owed to You, You Promised, Needs Review.
-- Needs Review: promises the AI was less sure about. They are left out of totals until you Confirm or Reject them.
+- Views: All Promises, Overdue, Owed to You, You Promised.
+- Needs Review (a fifth view): promises the AI found in chats but was less sure about. They are left out of totals until you Confirm or Reject them. [memory]
 - Resolve a promise: Mark Met or Mark Missed.
 - Record payment received: closes the promise once the full amount has arrived. A customer saying "I paid" is not recorded automatically - only you, a paid payment link, or a verified WhatsApp payment can.
 - Export for Tally: settled payments as a file your CA can import.

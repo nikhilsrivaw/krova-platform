@@ -20,6 +20,7 @@ from pathlib import Path
 from typing import Any
 
 from shared.ai import client
+from shared.config.settings import settings
 from shared.utils.logging import get_logger
 
 logger = get_logger(__name__)
@@ -31,11 +32,23 @@ MAX_TURNS = 12
 CATEGORIES = ("bug", "how_to", "billing", "account", "feature_request", "other")
 
 
-@lru_cache(maxsize=1)
-def articles() -> str:
-    """Every help article, in file order."""
+# A line ending in this describes something the customer-memory AI fills (CUSTOMER_MEMORY_AI): left out while it is off,
+# so Buddy never points anyone at a view or summary that is hidden.
+MEMORY_MARK = " [memory]"
+
+
+@lru_cache(maxsize=2)
+def articles(memory: bool = True) -> str:
+    """Every help article, in file order. Lines marked [memory] only while the customer-memory AI is on."""
     parts = [p.read_text(encoding="utf-8").strip() for p in sorted(ARTICLES.glob("*.md"))]
-    return "\n\n".join(parts)
+    lines = []
+    for line in "\n\n".join(parts).split("\n"):
+        if line.endswith(MEMORY_MARK):
+            if not memory:
+                continue
+            line = line[: -len(MEMORY_MARK)]
+        lines.append(line)
+    return "\n".join(lines)
 
 
 def live_facts() -> str:
@@ -173,7 +186,7 @@ async def answer(*, turns: list[Turn], page: str | None, business_line: str) -> 
     where = f"They opened Help from the page {page}." if page else ""
     system = (
         f"{SYSTEM}\n\nThe business: {business_line}. {where}\n\n"
-        f"HELP ARTICLES\n\n{articles()}\n\n{live_facts()}"
+        f"HELP ARTICLES\n\n{articles(settings.customer_memory_ai)}\n\n{live_facts()}"
     )
     completion = await client.complete(
         system=system, messages=messages, speed="fast", task=TASK, max_tokens=1500,

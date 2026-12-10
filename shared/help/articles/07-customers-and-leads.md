@@ -2,7 +2,8 @@
 
 ## Customers
 Customers page lists everyone who has messaged or called you, with a health score, open promises and amount outstanding.
-- Open a customer (Inspect 360): AI profile, contact channels, pipeline stage, who pays for them (Paid By), key dates, deal value, Marketing Opt-In, tags and notes.
+- Open a customer (Inspect 360): contact channels, pipeline stage, who pays for them (Paid By), key dates, deal value, Marketing Opt-In, tags and notes.
+- The customer page also shows the AI profile, a short summary written from their conversations. [memory]
 - Key dates: a renewal, AMC expiry or birthday. Tick "Comes every year" for yearly dates. Automations can act on them ("5 days before Renewal → WhatsApp").
 - Tags: tag one customer, or select many and tag them together. Campaigns can target a tag.
 - Pipeline: switch the Customers page to the board view and drag a customer to another stage. Every business starts with New, Contacted, Qualified, Won and Lost, and can rename them to its own steps.
