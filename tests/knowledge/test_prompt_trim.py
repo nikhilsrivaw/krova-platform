@@ -19,6 +19,7 @@ from shared.config.settings import settings  # noqa: E402
 @pytest.fixture(autouse=True)
 def _trim_on(monkeypatch):
     monkeypatch.setattr(settings, "reply_prompt_trim", True)
+    monkeypatch.setattr(settings, "reply_web_prompt", True)
 
 
 def _business(**over):
@@ -56,7 +57,13 @@ def test_a_feature_in_use_keeps_its_rule():
 
 def test_the_switch_off_sends_the_prompts_as_before(monkeypatch):
     monkeypatch.setattr(settings, "reply_prompt_trim", False)
+    monkeypatch.setattr(settings, "reply_web_prompt", False)
     assert agent.text_rules(_business()) == agent.SYSTEM and agent.web_rules(_business()) == agent.SYSTEM_STREAM
+
+
+def test_the_two_switches_are_separate(monkeypatch):
+    monkeypatch.setattr(settings, "reply_web_prompt", False)
+    assert agent.text_rules(_business()) != agent.SYSTEM and agent.web_rules(_business()) == agent.SYSTEM_STREAM
 
 
 def test_a_context_missing_an_attribute_keeps_everything():

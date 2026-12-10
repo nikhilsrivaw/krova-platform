@@ -129,7 +129,7 @@ async def main(name: str, ways: list[str]) -> None:
     providers._translate = translate
     from shared.config.settings import settings
 
-    trim_was = settings.reply_prompt_trim
+    trim_was = settings.reply_prompt_trim, settings.reply_web_prompt
 
     def no_claude():
         raise RuntimeError("the model failed; in this test there is no fall back to Claude")
@@ -172,7 +172,7 @@ async def main(name: str, ways: list[str]) -> None:
             want = c.expected_script()
             for way in ways:
                 model, effort["now"] = _parse(way)
-                settings.reply_prompt_trim = not way.endswith("#old")
+                settings.reply_prompt_trim = settings.reply_web_prompt = not way.endswith("#old")
                 router.live_for = (lambda m: (lambda task: m if task in ("reply_text", "reply_web") else live(task)))(model)
                 spent.clear()
                 began = time.monotonic()
@@ -207,7 +207,7 @@ async def main(name: str, ways: list[str]) -> None:
             print()
 
     router.live_for = live
-    settings.reply_prompt_trim = trim_was
+    settings.reply_prompt_trim, settings.reply_web_prompt = trim_was
     providers._translate = real_translate
     client._log_usage = real_log
     n = len(QUESTIONS)

@@ -44,7 +44,7 @@ async def main(name: str) -> None:
             return
         c = await ctx.build_anonymous(business.id, [{"channel": "whatsapp", "direction": "inbound", "text": SAMPLE}], db)
 
-    settings.reply_prompt_trim = True  # show the trimmed sizes even while the switch is off
+    settings.reply_prompt_trim = settings.reply_web_prompt = True  # show the trimmed sizes even while the switches are off
     business_block = c.render_business()
     live = c.render_live()
     conversation = c.render_conversation()

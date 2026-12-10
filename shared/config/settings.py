@@ -191,6 +191,9 @@ class Settings(BaseSettings):
     # Text replies get only the rules for features the business uses, and the website chat its own rules instead of the
     # phone call's (shared/ai/agent.py text_rules / web_rules). Off until scripts/reply_model_score.py "#old" is checked.
     reply_prompt_trim: bool = Field(default=False, alias="REPLY_PROMPT_TRIM")
+    # The website chat's own rules (agent.web_rules) instead of the phone call's. Separate from the above: scored on its
+    # own, since the voice guard holds back more of its longer replies.
+    reply_web_prompt: bool = Field(default=False, alias="REPLY_WEB_PROMPT")
     # Non-Anthropic providers allowed to receive customer conversations,
     # comma-separated ("sarvam,gemini"). Add one only after its training
     # opt-out, DPA and sub-processor listing are confirmed - see

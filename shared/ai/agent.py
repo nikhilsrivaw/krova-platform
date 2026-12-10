@@ -655,7 +655,7 @@ def web_rules(agent_context) -> str:
     """The website chat's system prompt: this business's text rules, then the chat-box format."""
     from shared.config.settings import settings
 
-    if not settings.reply_prompt_trim:
+    if not settings.reply_web_prompt:
         return SYSTEM_STREAM
     rules = text_rules(agent_context) + WEB_FORMAT
     if any(_usable(f, agent_context) for f in ("book_slot", "book_property", "book_token")):
