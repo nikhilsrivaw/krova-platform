@@ -37,4 +37,5 @@ Pick the number at the top, then:
 ## Calls, scripts and costs
 - Call Logs: every call with outcome, duration, summary and cost breakdown; open the full transcript in Conversations.
 - Call Scripts: a fixed question list for lead qualification or a feedback survey, used by call campaigns.
+- Message-only call campaign: on the Voice page, Call campaigns, choose "Says a message, then hangs up", write the message and paste the numbers (one per line, up to 200). Each call says your exact words in KROVA's voice, once or twice, and ends - no conversation. Write {name} in the message and put a name beside a number ("Rahul, 98765 43210") to have it said, for example "your child {name} has not come to class today". Not on the Solo plan.
 - Calls are paid from your wallet (Billing page), not from the plan. Calls stop when the wallet reaches zero. Each phone number also has a monthly rent taken from the wallet.

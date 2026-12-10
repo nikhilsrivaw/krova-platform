@@ -37,9 +37,9 @@ from shared.db.models import (
 from shared.identity import resolver as identity_resolver
 from shared.identity.normalise import InvalidIdentifier, normalise_phone
 
-# A hand-typed list is for a test or a handful of people; a real audience
-# comes from the ledger, not from pasting a spreadsheet into a text box.
-MAX_MANUAL_NUMBERS = 25
+# A hand-typed list: a test, or a day's list pasted in - a coaching centre's absent children (a message-only call
+# campaign, shared/channels/voice/announce.py) can run to a few dozen. Was 25.
+MAX_MANUAL_NUMBERS = 200
 
 
 async def _customers_for_numbers(
