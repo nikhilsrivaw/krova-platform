@@ -208,3 +208,7 @@ def test_memory_lines_follow_the_switch():
     assert "churn risk" in on and "churn risk" not in off
     assert "[memory]" not in on and "[memory]" not in off
     assert "All Promises, Overdue, Owed to You, You Promised." in off  # the rest of the line stays
+
+
+def test_the_signals_page_leaves_with_the_memory():
+    assert "## Signals" in buddy.articles(True) and "## Signals" not in buddy.articles(False)

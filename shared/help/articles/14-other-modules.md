@@ -24,8 +24,8 @@ Sidebar → Feedback. KROVA asks customers how it went and keeps what they say.
 - Review link: tick "Send happy customers (4-5) your review link" and paste any review page (Google, redBus, Justdial, your own site); leave it empty to use the Google review link from Settings. On WhatsApp it is in the thank-you reply. After a happy call it goes as a separate WhatsApp message, the "feedback_review_link" template - this one is a marketing template (charged at the marketing rate, about ₹0.86) and needs Meta approval too. Healthcare may not ask for reviews. With Feedback on, the old review request after every visit stops - only happy customers are asked.
 - The page shows the last 30 days: average rating, how many answered, how many are still waiting for a round, happy and unhappy counts, a 1-5 breakdown, and every answer with its comment, how many times they were asked and whether they came from your list (filter: all answers, unhappy, happy, with a comment, still waiting).
 
-## Signals
-What's worth knowing right now, depending on your business: overdue follow-ups, uncollected reports, refunds owed, delivery risk, WhatsApp account health, a rising share of chats handed to the team. Dismiss, or "Create an automation" for signals like it.
+## Signals [memory]
+What's worth knowing right now, depending on your business: overdue follow-ups, uncollected reports, refunds owed, delivery risk, WhatsApp account health, a rising share of chats handed to the team. Dismiss, or "Create an automation" for signals like it. [memory]
 Read from conversations: complaints, churn risk, praise, competitor mentions, and for product businesses feature requests and bugs. [memory]
 
 ## Orders and Catalogue
