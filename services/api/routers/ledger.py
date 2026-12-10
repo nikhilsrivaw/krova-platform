@@ -57,6 +57,13 @@ from shared.utils.logging import get_logger
 
 logger = get_logger(__name__)
 
+
+
+def _memory_on() -> bool:
+    from shared.config.settings import settings
+
+    return settings.customer_memory_ai
+
 router = APIRouter(prefix="/ledger", tags=["ledger"])
 
 
@@ -760,7 +767,8 @@ async def list_customers(
                 "tags": tags_by_customer.get(c.id, []),
                 "health_score": intel.health_score if intel else None,
                 "outstanding_paise": intel.outstanding_paise if intel else 0,
-                "summary": intel.summary if intel else None,
+                # The AI's written profile - not shown once CUSTOMER_MEMORY_AI is off (it would only grow stale).
+                "summary": intel.summary if intel and _memory_on() else None,
                 "preferred_channel": intel.preferred_channel if intel else None,
                 "marketing_opt_in": c.marketing_opt_in,
             }

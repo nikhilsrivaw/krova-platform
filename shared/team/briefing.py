@@ -150,7 +150,10 @@ async def build(db: AsyncSession, *, business_id: uuid.UUID, customer_id: uuid.U
         }
 
     intelligence = await db.get(CustomerIntelligence, customer.id)
-    if intelligence is not None and intelligence.summary:
+    from shared.config.settings import settings
+
+    # The AI's written profile - not shown once CUSTOMER_MEMORY_AI is off (it would only grow stale).
+    if intelligence is not None and intelligence.summary and settings.customer_memory_ai:
         out.summary = _snip(intelligence.summary, 500)
 
     recent = list((await db.execute(

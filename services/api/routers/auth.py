@@ -115,6 +115,9 @@ class MeResponse(BaseModel):
     # The plan's key, and the features it leaves out (shared/billing/features.py) - the sidebar shows a lock.
     plan: str | None = None
     locked_features: list[str] = []
+    # CUSTOMER_MEMORY_AI: false when the background reading of chats (promises, chat signals, customer summaries) is
+    # off, so the apps hide what it would have filled.
+    memory_ai: bool = True
     # Same reasoning, same pattern - the only way this business can ever
     # turn on shared/care/commitment_deadline_calls.py's proactive voice
     # calls, which previously had no UI path to enable at all.
@@ -637,6 +640,7 @@ async def me(current_user: CurrentUserDep, db: DbDep) -> MeResponse:
         emergency_enabled=bool(emergency.phrases(business)) if business else False,
         plan=getattr(business, "plan", None) if business else None,
         locked_features=sorted(plan_features.locked_for(getattr(business, "plan", None))) if business else [],
+        memory_ai=settings.customer_memory_ai,
         proactive_deadline_calls_enabled=bool(
             (business.settings or {}).get("proactive_deadline_calls_enabled")
         ) if business else False,
@@ -756,6 +760,7 @@ async def update_me(
         emergency_enabled=bool(emergency.phrases(business)) if business else False,
         plan=getattr(business, "plan", None) if business else None,
         locked_features=sorted(plan_features.locked_for(getattr(business, "plan", None))) if business else [],
+        memory_ai=settings.customer_memory_ai,
         proactive_deadline_calls_enabled=bool(
             (business.settings or {}).get("proactive_deadline_calls_enabled")
         ) if business else False,
