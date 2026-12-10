@@ -97,6 +97,23 @@ def _line(item_id: str, group: str, item: dict[str, Any]) -> str:
     return f"{item_id}: {item.get('name', '')}" + (f" ({detail})" if detail else "")
 
 
+# Heads the card headings when the pick is not shown the cards themselves (PICK_KNOWN_BRIEF).
+KNOWN_BRIEF = (
+    "The business has written about these topics (the reply reads them in full; you see only the headings). A question "
+    "that one of these topics could answer is NONE, not MISSING:\n"
+)
+
+
+def _known(agent_context: Any) -> str:
+    """What 'Already known' shows: the always-read facts in full, or their headings only when PICK_KNOWN_BRIEF is on."""
+    from shared.config.settings import settings
+
+    if settings.pick_known_brief:
+        topics = agent_context.known_topics()
+        return KNOWN_BRIEF + topics if topics else ""
+    return agent_context.known_facts()
+
+
 def _prompt(menu: dict[str, tuple[str, dict]], recent: list[dict], known: str = "") -> str:
     listed = "\n".join(_line(item_id, group, item) for item_id, (group, item) in menu.items()) or "(empty)"
     turns = "\n".join(
@@ -322,7 +339,7 @@ async def pick(agent_context: Any, *, timeout: float = CALL_TIMEOUT_S, task: str
         return 0  # "ok", "ji": nothing to look up
     rows, bank, products = ctx.lookup_items(agent_context)
     menu = _menu(rows, bank, products)
-    known = agent_context.known_facts()
+    known = _known(agent_context)
     if not menu and not known:
         return 0
     started = asyncio.get_running_loop().time()

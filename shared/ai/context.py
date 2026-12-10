@@ -652,6 +652,28 @@ class AgentContext:
         lines.extend(render_knowledge(self.knowledge))
         return "\n".join(lines).strip()
 
+    def known_topics(self) -> str:
+        """
+        known_facts by heading only - what the business has written about, not what it says. The knowledge pick reads this
+        when PICK_KNOWN_BRIEF is on: the reply still reads every card in full, so the pick only has to tell "a topic they
+        wrote about" from "nothing on it", and the cards are not paid for twice on every message.
+        """
+        heads = [name for name, text in (
+            ("About the business", self.dna_summary), ("About this phone line", self.line_note),
+            ("Pricing notes", self.pricing_notes), ("What they offer", self.offerings),
+            ("Opening hours", self.opening_hours), ("Providers and open times", self.availability),
+            ("Shifts open now", self.open_shifts),
+        ) if text]
+        for item in self.knowledge:
+            if item.get("card") == knowledge_lookup.BANK or item.get("topic") in (
+                knowledge_lookup.CATALOGUE_TOPIC, fee_list.TOPIC,
+            ):
+                continue  # these are on the pick's own list, item by item
+            title = " ".join(str(item.get("title") or "").split())
+            if title:
+                heads.append(title)
+        return "\n".join(f"- {h}" for h in dict.fromkeys(heads))
+
     def render_lookup(self) -> str:
         """
         Catalogue rows and Question bank answers that match what the customer just said - the "opened when needed"

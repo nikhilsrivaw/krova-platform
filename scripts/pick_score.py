@@ -44,6 +44,7 @@ from shared.ai import context as ctx
 from shared.ai import embeddings
 from shared.ai import knowledge_pick as kp
 from shared.ai import providers, router
+from shared.config.settings import settings
 from shared.db.models import Business
 from shared.db.session import AsyncSessionLocal
 from shared.verticals import knowledge_lookup
@@ -186,8 +187,8 @@ def _score(kind: str, right: set[int], found: dict) -> tuple[str, str]:
 
 
 def _parse_way(way: str) -> tuple[str, str, str | None]:
-    """"bedrock:openai.gpt-oss-120b@low+bedrock:mistral..." -> (model, effort, second-opinion model)."""
-    first, _, check = way.partition("+")
+    """"bedrock:openai.gpt-oss-120b@low+bedrock:mistral..." -> (model, effort, second-opinion model). "#brief" is read apart."""
+    first, _, check = way.split("#")[0].partition("+")
     model, _, effort = first.partition("@")
     return model, effort or "low", check or None
 
@@ -196,7 +197,8 @@ def _short_name(way: str) -> str:
     """"bedrock:openai.gpt-oss-120b@low+bedrock:mistral..." -> "s:gpt-oss-120b@low+mistral": the shortlist, picked so."""
     model, effort, check = _parse_way(way)
     tail = model.split(":", 1)[-1].split(".", 1)[-1].replace("-instruct", "").replace("-it", "")[:14]
-    return f"s:{tail}" + (f"@{effort}" if "@" in way else "") + ("+" + check.split(".", 1)[-1][:7] if check else "")
+    return (f"s:{tail}" + (f"@{effort}" if "@" in way else "") + ("+" + check.split(".", 1)[-1][:7] if check else "")
+            + (" brief" if way.endswith("#brief") else ""))
 
 
 async def main(name: str, candidates: list[str]) -> None:
@@ -255,11 +257,13 @@ async def main(name: str, candidates: list[str]) -> None:
         return answer
 
     providers.call = listening_call
+    brief_was = settings.pick_known_brief
 
     async def ask(question, with_search: bool, way: str):
         pick_model, effort, check = _parse_way(way)
         router.live_for = routes(with_search, pick_model, check)
         kp.REASONING_EFFORT = effort
+        settings.pick_known_brief = way.endswith("#brief")  # the cards by heading only (PICK_KNOWN_BRIEF)
         base.recent, base.picked, base.picked_for = _turns(question), None, None
         heard.clear()
         began = time.monotonic()
@@ -327,6 +331,7 @@ async def main(name: str, candidates: list[str]) -> None:
     print("  (Rs/msg counts cached tokens at the full rate; 'slow s' = 9 in 10 picks took this or less, search included;")
     print("   '>1.2s' = too slow for a call; 'fell' = the pick failed or could not be read, so word matching was used)")
     providers.call = real_call
+    settings.pick_known_brief = brief_was
     print("\nCheck a few 'right answer' lines above: if a rule picked the wrong items, that question's score is wrong too.")
 
 

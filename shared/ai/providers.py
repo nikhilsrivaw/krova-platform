@@ -228,6 +228,8 @@ class ProviderRefused(Exception):
     """The route names a provider that is unknown, unapproved, or can't do this request."""
 
 
+# A route can end in "@low" / "@medium" (thinking effort, for a takes_effort model) and then "~flex" (the cheaper tier):
+# "bedrock:openai.gpt-oss-120b@low~flex".
 FLEX = "~flex"
 
 
@@ -321,6 +323,10 @@ async def call(ref: str, request: dict[str, Any], *, timeout: float = 120.0) -> 
 
     flex = model.endswith(FLEX)
     model = model[: -len(FLEX)] if flex else model
+    # "...gpt-oss-120b@low": the route sets how hard the model thinks, unless the caller already asked (the pick does).
+    model, _, route_effort = model.partition("@")
+    if route_effort and not request.get("reasoning_effort"):
+        request = {**request, "reasoning_effort": route_effort}
     body = _translate(request, model, provider)
     spec = _spec(provider, model)
     flex = flex and spec.takes_flex

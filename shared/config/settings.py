@@ -194,6 +194,9 @@ class Settings(BaseSettings):
     # The website chat's own rules (agent.web_rules) instead of the phone call's. Separate from the above: scored on its
     # own, since the voice guard holds back more of its longer replies.
     reply_web_prompt: bool = Field(default=False, alias="REPLY_WEB_PROMPT")
+    # The knowledge pick reads the always-read cards by heading only (context.known_topics), not in full: they are about
+    # half its prompt and the reply reads them anyway. Off until scripts/pick_score.py "#brief" is checked.
+    pick_known_brief: bool = Field(default=False, alias="PICK_KNOWN_BRIEF")
     # Non-Anthropic providers allowed to receive customer conversations,
     # comma-separated ("sarvam,gemini"). Add one only after its training
     # opt-out, DPA and sub-processor listing are confirmed - see

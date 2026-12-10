@@ -90,3 +90,23 @@ def test_a_model_without_flex_is_sent_normally(sent):
 def test_flex_is_logged_at_the_normal_price_until_the_bill_says_otherwise(sent):
     sent["answers"] = [_Response(200, OK), _Response(200, OK)]
     assert _call("bedrock:openai.gpt-oss-120b~flex").cost_paise == _call("bedrock:openai.gpt-oss-120b").cost_paise
+
+
+def test_a_route_can_set_low_thinking(sent):
+    sent["answers"] = [_Response(200, OK)]
+    _call("bedrock:openai.gpt-oss-120b@low~flex")
+    body = sent["bodies"][0]
+    assert body["reasoning_effort"] == "low" and body["service_tier"] == "flex" and body["model"] == "openai.gpt-oss-120b"
+
+
+def test_the_callers_own_effort_wins_over_the_route(sent):
+    sent["answers"] = [_Response(200, OK)]
+    asyncio.run(providers.call("bedrock:openai.gpt-oss-120b@medium",
+                               {"messages": [{"role": "user", "content": "x"}], "max_tokens": 10, "reasoning_effort": "low"}))
+    assert sent["bodies"][0]["reasoning_effort"] == "low"
+
+
+def test_effort_is_not_sent_to_a_model_that_does_not_take_it(sent):
+    sent["answers"] = [_Response(200, OK)]
+    _call("bedrock:mistral.mistral-large-3-675b-instruct@low")
+    assert "reasoning_effort" not in sent["bodies"][0]
