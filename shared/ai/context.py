@@ -751,7 +751,9 @@ ONLY_WHAT_IS_ON_FILE = (
     "price, date, number, yes or no from your own head. Escalate and name the missing fact, so the business can add it. Do "
     "not reply that the office will confirm: that answers nothing and the business never hears the question was asked. You "
     "can send nothing but these words: if they ask for a link, form, receipt or document that is not written out above, "
-    "escalate and name it, and never say it has been sent."
+    "escalate and name it, and never say it has been sent. A general ask about something shown above - tell me about it, "
+    "more detail, everything about it, 'aur detail mein batao' - is answered with all that is shown for it, then ask what "
+    "else they want to know: it is not a missing fact. Escalate only a specific thing they asked that is not shown."
 )
 
 def raised_topics(context) -> set[str]:

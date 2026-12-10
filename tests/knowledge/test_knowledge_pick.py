@@ -593,3 +593,11 @@ def test_words_in_the_same_script_now_match():
 
 def test_small_hindi_words_do_not_make_a_match():
     assert kl.match_bank([{"question": "क्या हॉस्टल है?", "answer": "हां"}], "क्या फीस है") == []
+
+
+def test_a_general_ask_for_more_detail_is_answered_not_escalated():
+    # Live 2026-12-11: "Mujei bca aur detail mei btao" went to the team ("Need full BCA details not in provided data")
+    # although BCA's fee, years and medium were on file; "BCA" alone was answered.
+    rule = context.ONLY_WHAT_IS_ON_FILE
+    assert "more detail" in rule and "it is not a missing fact" in rule
+    assert "Escalate only a specific thing they asked that is not shown" in rule
