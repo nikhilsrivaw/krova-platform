@@ -171,11 +171,10 @@ PROVIDERS: dict[str, Provider] = {
                 # scripts/flex_probe.py checks.
                 takes_flex=True,
             )),
-            # The smaller gpt-oss. Price ASSUMED from third-party US list prices ($0.07 / $0.30) - check the Mumbai
-            # pricing page before any live route names it. For scoring the pick (scripts/pick_score.py) first.
+            # The smaller gpt-oss, Mumbai on-demand (AWS console model card, 2026-12-11: $0.08 in / $0.35 out).
             ("openai.gpt-oss-20b", ModelSpec(
                 path="/chat/completions",
-                pricing=(0.07 * _INR_PER_USD, 0.07 * _INR_PER_USD, 0.30 * _INR_PER_USD),
+                pricing=(0.08 * _INR_PER_USD, 0.08 * _INR_PER_USD, 0.35 * _INR_PER_USD),
                 reasoning_headroom=2000,
                 takes_effort=True,
                 takes_flex=True,

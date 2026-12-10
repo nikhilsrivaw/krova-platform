@@ -855,7 +855,10 @@ async def _buffered_voice(route: str, agent_context: ctx.AgentContext, task: str
             logger.warning("voice guard stopped a reply from %s with a number not on file", route)
             return _Buffered(f"ESCALATE\n\n{NUMBER_NOT_ON_FILE}", answer.cost_paise)
         return _Buffered(text, answer.cost_paise)
-    logger.warning("voice guard replaced an ungrounded reply from %s with a holding line", route)
+    logger.warning(
+        "voice guard replaced an ungrounded reply from %s with a holding line (words not on file: %s)",
+        route, ", ".join(voice_guard.ungrounded_claims(text.partition("\n\n")[2] or text, facts)) or "-",
+    )
     return _Buffered(GUARD_FALLBACK_REPLY, answer.cost_paise)
 
 
