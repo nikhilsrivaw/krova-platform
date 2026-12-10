@@ -41,7 +41,7 @@ from shared.ai import context as agent_context
 from shared.ai import outbound_opener
 from shared.auth.encryption import decrypt
 from shared.billing import usage
-from shared.channels.voice import plivo_client
+from shared.channels.voice import announce, plivo_client
 from shared.channels.voice.call_registry import attach_opening_line, remember
 from shared.channels.voice.plivo_signature import InvalidSignature, verify
 from shared.channels.voice import numbers as voice_numbers
@@ -84,6 +84,8 @@ class OutboundCallContext:
     # CallCampaign.call_script_id's own docstring for what sets these two.
     call_script_id: uuid.UUID | None = None
     scripted_context: "agent_context.ScriptedContext | None" = None
+    # A message-only campaign (shared/channels/voice/announce.py): opening_line is the whole call, then it hangs up.
+    announce: bool = False
 
 
 async def _customer_phone(customer_id: uuid.UUID, db: AsyncSession) -> str | None:
@@ -130,6 +132,13 @@ async def build_context(
     phone = await _customer_phone(recipient.customer_id, db)
     if not phone:
         return None
+
+    message = announce.line_for(campaign.extra, phone)
+    if message:
+        # Says the business's own message and ends - no opener drafting, no conversation (announce.py).
+        return OutboundCallContext(
+            route=route, customer_id=recipient.customer_id, customer_phone=phone, opening_line=message, announce=True,
+        )
 
     if campaign.call_script_id is not None:
         # A CallScript call skips outbound_opener's objective-based

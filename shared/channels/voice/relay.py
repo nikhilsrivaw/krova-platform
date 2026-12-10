@@ -537,7 +537,9 @@ async def stream(
                         opening_line = outbound_context.opening_line
                         outbound_customer_id = outbound_context.customer_id
                         direction = Direction.outbound
-                        if outbound_context.call_script_id is not None:
+                        if outbound_context.announce:
+                            pipeline_mode = "announce"  # says the campaign's message, then hangs up
+                        elif outbound_context.call_script_id is not None:
                             pipeline_mode = "scripted"
                             scripted_context = outbound_context.scripted_context
                             call_script_id = outbound_context.call_script_id
@@ -841,16 +843,18 @@ async def stream(
         # A fully separate detached task from _finalise_call, not folded into
         # it: that one records billing data, already proven correct - a bug
         # in this new analytics path must never be able to risk it.
-        analytics_task = asyncio.create_task(
-            _analyze_call(
-                call_row_id,
-                route.business_id if route else None,
-                transcript,
-                pipeline.call_script_id if pipeline else None,
+        # A message-only call (announce.py) has nothing to analyse, so no AI is spent on it.
+        if pipeline is None or pipeline.mode != "announce":
+            analytics_task = asyncio.create_task(
+                _analyze_call(
+                    call_row_id,
+                    route.business_id if route else None,
+                    transcript,
+                    pipeline.call_script_id if pipeline else None,
+                )
             )
-        )
-        _cleanup_tasks.add(analytics_task)
-        analytics_task.add_done_callback(_cleanup_tasks.discard)
+            _cleanup_tasks.add(analytics_task)
+            analytics_task.add_done_callback(_cleanup_tasks.discard)
 
 
 async def _record_opener_cost(

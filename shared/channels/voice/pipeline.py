@@ -355,6 +355,18 @@ class CallPipeline:
                 record=True,
             )
             return
+        if self.mode == "announce":
+            # A message-only campaign call (shared/channels/voice/announce.py): say the business's message, let it play
+            # out, hang up. Nothing the person says is answered - see on_transcript.
+            self._opening_protected = True
+            try:
+                await self._say_stream(_single_chunk(self.opening_line or ""), record=True)
+                await self._wait_for_line_playback()
+            finally:
+                self._opening_protected = False
+            if self.end_stream is not None:
+                await self.end_stream()
+            return
         if self.opening_stream is not None or self.opening_line:
             self._opening_protected = True
             try:
@@ -390,6 +402,8 @@ class CallPipeline:
         """
         if not text.strip():
             return
+        if self.mode == "announce":
+            return  # a message-only call never answers - it says its message and hangs up
         self._last_activity = time.monotonic()
         self._idle_prompted = False
 

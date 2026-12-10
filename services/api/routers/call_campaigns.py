@@ -44,6 +44,7 @@ from shared.db.models import (
     ConnectionStatus,
 )
 from shared.audit import activity
+from shared.channels.voice import announce
 from shared.channels.voice import numbers as voice_numbers
 from shared.utils.logging import get_logger
 
@@ -88,7 +89,12 @@ class CallCampaignIn(BaseModel):
     name: str
     audience: str
     audience_params: dict = {}
-    objective: str
+    # What the AI call should accomplish. Not needed for a message-only campaign (`message` below).
+    objective: str = ""
+    # A message-only campaign (shared/channels/voice/announce.py): each call says this, in KROVA's voice, and hangs
+    # up - no conversation, no AI. "{name}" is filled from the name typed beside each number. `repeat` says it twice.
+    message: str | None = None
+    repeat: bool = False
     # Set to run a fixed CallScript instead of an improvised, objective-
     # only call - see CallCampaign.call_script_id's own docstring. `objective`
     # stays required either way, as the campaign's own descriptive label.
@@ -127,8 +133,9 @@ async def preview(body: CallCampaignIn, current_user: CurrentUserDep, db: DbDep)
 
     # create_missing=False: a preview re-runs as someone types, so it must
     # not create a customer for a half-entered number.
+    params, _names = _split_names(audience, body.audience_params)
     result = await audience_module.resolve(
-        current_user.business, audience, body.audience_params, db, create_missing=False
+        current_user.business, audience, params, db, create_missing=False
     )
 
     return CallCampaignPreviewOut(
@@ -148,6 +155,14 @@ async def preview(body: CallCampaignIn, current_user: CurrentUserDep, db: DbDep)
     )
 
 
+def _split_names(audience: Audience, params: dict) -> tuple[dict, dict[str, str]]:
+    """Typed numbers may carry a name on the same line ("Rahul, 98765 43210"): the bare numbers, and the names."""
+    if audience != Audience.numbers:
+        return params, {}
+    numbers, names = announce.split_numbers(list((params or {}).get("numbers") or []))
+    return {**(params or {}), "numbers": numbers}, names
+
+
 # ── CRUD ─────────────────────────────────────────────────────────────────
 
 class CallCampaignOut(BaseModel):
@@ -156,6 +171,9 @@ class CallCampaignOut(BaseModel):
     audience: str
     audience_label: str
     objective: str
+    # Set for a message-only campaign: what each call says before hanging up.
+    message: str | None = None
+    repeat: bool = False
     purpose: str | None
     connection_id: str | None = None
     call_script_id: str | None
@@ -176,6 +194,8 @@ def _out(campaign: CallCampaign) -> CallCampaignOut:
         audience=audience.value,
         audience_label=_AUDIENCE_LABELS[audience],
         objective=campaign.objective,
+        message=(campaign.extra or {}).get(announce.MESSAGE_KEY) or None,
+        repeat=bool((campaign.extra or {}).get(announce.REPEAT_KEY)),
         purpose=campaign.purpose,
         connection_id=str(campaign.connection_id) if campaign.connection_id else None,
         call_script_id=str(campaign.call_script_id) if campaign.call_script_id else None,
@@ -196,8 +216,23 @@ async def create_call_campaign(body: CallCampaignIn, current_user: OwnerOrAdminD
     except ValueError:
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="Unknown audience")
 
-    if not body.objective.strip():
+    message = " ".join((body.message or "").split())
+    if len(message) > announce.MAX_MESSAGE_CHARS:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=f"Keep the message under {announce.MAX_MESSAGE_CHARS} characters - it is read out on the call.",
+        )
+    if message and body.call_script_id:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="A message-only campaign cannot also run a call script.",
+        )
+    if not message and not body.objective.strip():
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="objective is required")
+    params, names = _split_names(audience, body.audience_params)
+    extra: dict = {}
+    if message:
+        extra = {announce.MESSAGE_KEY: message, announce.REPEAT_KEY: bool(body.repeat), announce.NAMES_KEY: names}
 
     call_script_uuid = None
     if body.call_script_id:
@@ -226,12 +261,13 @@ async def create_call_campaign(body: CallCampaignIn, current_user: OwnerOrAdminD
         connection_id=connection_uuid,
         name=body.name.strip(),
         audience=audience,
-        audience_params=body.audience_params,
-        objective=body.objective.strip(),
+        audience_params=params,
+        objective=body.objective.strip() or f"Message only: {message[:200]}",
         purpose=body.purpose,
         status=CallCampaignStatus.draft,
         created_by_user_id=current_user.id,
         call_script_id=call_script_uuid,
+        extra=extra,
     )
     db.add(campaign)
     await db.commit()
