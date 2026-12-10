@@ -349,6 +349,14 @@ async def analyse_message(message_id: uuid.UUID, db: AsyncSession) -> int:
         message.analysed_at = datetime.now(timezone.utc)
         return 0
 
+    from shared.config.settings import settings
+
+    if not settings.customer_memory_ai:
+        # The customer-memory AI is switched off (CUSTOMER_MEMORY_AI): the message stays stored, nothing is read from
+        # it. Marked read so the nightly sweep does not queue it again.
+        message.analysed_at = datetime.now(timezone.utc)
+        return 0
+
     if message.direction == Direction.inbound and await _superseded(message, db):
         logger.debug("message %s superseded before analysis", message_id)
         return 0

@@ -197,6 +197,10 @@ class Settings(BaseSettings):
     # The knowledge pick reads the always-read cards by heading only (context.known_topics), not in full: they are about
     # half its prompt and the reply reads them anyway. Off until scripts/pick_score.py "#brief" is checked.
     pick_known_brief: bool = Field(default=False, alias="PICK_KNOWN_BRIEF")
+    # The background AI that remembers customers: reading each conversation for promises, signals and quotations
+    # (services/workers/analyse.py) and the nightly customer summaries (compress_profiles). Off = messages and records
+    # are still stored, nothing is derived from them. Per type there is also read_for_promises / customer_profiles.
+    customer_memory_ai: bool = Field(default=True, alias="CUSTOMER_MEMORY_AI")
     # Non-Anthropic providers allowed to receive customer conversations,
     # comma-separated ("sarvam,gemini"). Add one only after its training
     # opt-out, DPA and sub-processor listing are confirmed - see

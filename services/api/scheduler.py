@@ -93,9 +93,13 @@ async def compress_profiles() -> None:
     from sqlalchemy import select
 
     from services.workers import profile
+    from shared.config.settings import settings
     from shared.db.models import Business
     from shared.db.session import AsyncSessionLocal
 
+    if not settings.customer_memory_ai:
+        logger.info("customer profiles not compressed: CUSTOMER_MEMORY_AI is off")
+        return
     try:
         async with AsyncSessionLocal() as db:
             result = await db.execute(
