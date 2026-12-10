@@ -9,7 +9,7 @@ by eye against the facts. A model that fails is shown as FAILED - it does not fa
 
 Ways: a model ref, optionally with "@low"/"@medium" (thinking effort, for gpt-oss), and "#old" for the prompt as it
 was before it was trimmed per business (the whole of agent.SYSTEM; on the website, the phone call's SYSTEM_STREAM).
-Default: gpt-oss-120b (live) with the old prompt against the trimmed one.
+Default: gpt-oss-120b as live (trimmed prompt, thinking at its default medium) against the same at low thinking.
 
 With "web" after the business name it scores the website chat reply instead (agent._buffered_voice with SYSTEM_STREAM,
 the reply_web path): gpt-oss-120b with the call's prompt (as before) against the website's own prompt.
@@ -35,8 +35,8 @@ from shared.db.models import Business
 from shared.db.session import AsyncSessionLocal
 
 WAYS = [
-    "bedrock:openai.gpt-oss-120b#old",
     "bedrock:openai.gpt-oss-120b",
+    "bedrock:openai.gpt-oss-120b@low",
 ]
 WEB_WAYS = [
     "bedrock:openai.gpt-oss-120b#old",
