@@ -58,6 +58,19 @@ def is_message_only(extra: dict | None) -> bool:
     return bool(str((extra or {}).get(MESSAGE_KEY) or "").strip())
 
 
+def fill_name(text: str, extra: dict | None, phone: str | None) -> str:
+    """`text` with {name} replaced by the name typed beside this number, or left out when there is none."""
+    name = ""
+    if phone:
+        try:
+            name = str(((extra or {}).get(NAMES_KEY) or {}).get(normalise_phone(phone)) or "")
+        except InvalidIdentifier:
+            name = ""
+    for token in NAME_TOKENS:
+        text = text.replace(token, name)
+    return " ".join(text.split()).replace(" ,", ",").replace(" .", ".").replace(" ?", "?")
+
+
 def line_for(extra: dict | None, phone: str | None) -> str | None:
     """What this call says, or None when the campaign is not message-only."""
     extra = extra or {}

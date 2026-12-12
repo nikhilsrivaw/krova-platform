@@ -39,6 +39,7 @@ from shared.db.models import (
     CallCampaignRecipientStatus,
     CallCampaignStatus,
     CallScript,
+    CallScriptResponse,
     Channel,
     ChannelConnection,
     ConnectionStatus,
@@ -95,6 +96,10 @@ class CallCampaignIn(BaseModel):
     # up - no conversation, no AI. "{name}" is filled from the name typed beside each number. `repeat` says it twice.
     message: str | None = None
     repeat: bool = False
+    # A feedback campaign: the business's own questions, asked one at a time in this order on each call, answers
+    # shown on the Feedback page. Saved as a CallScript of its own (purpose "survey"). "{name}" in a question is the
+    # name typed beside that number.
+    questions: list[str] = []
     # Set to run a fixed CallScript instead of an improvised, objective-
     # only call - see CallCampaign.call_script_id's own docstring. `objective`
     # stays required either way, as the campaign's own descriptive label.
@@ -155,6 +160,27 @@ async def preview(body: CallCampaignIn, current_user: CurrentUserDep, db: DbDep)
     )
 
 
+FEEDBACK_KEY = "feedback"
+MAX_QUESTIONS = 8
+MAX_QUESTION_CHARS = 300
+
+
+def _clean_questions(raw: list[str] | None) -> list[str]:
+    """The business's questions in order - blanks dropped; too many or too long is refused, never cut silently."""
+    questions = [" ".join(str(q or "").split()) for q in (raw or [])]
+    questions = [q for q in questions if q]
+    if len(questions) > MAX_QUESTIONS:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=f"Ask at most {MAX_QUESTIONS} questions on a call.",
+        )
+    if any(len(q) > MAX_QUESTION_CHARS for q in questions):
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=f"Keep each question under {MAX_QUESTION_CHARS} characters - it is asked out loud.",
+        )
+    return questions
+
+
 def _split_names(audience: Audience, params: dict) -> tuple[dict, dict[str, str]]:
     """Typed numbers may carry a name on the same line ("Rahul, 98765 43210"): the bare numbers, and the names."""
     if audience != Audience.numbers:
@@ -174,6 +200,8 @@ class CallCampaignOut(BaseModel):
     # Set for a message-only campaign: what each call says before hanging up.
     message: str | None = None
     repeat: bool = False
+    # A feedback campaign (its own questions): answers are read on the Feedback page.
+    feedback: bool = False
     purpose: str | None
     connection_id: str | None = None
     call_script_id: str | None
@@ -196,6 +224,7 @@ def _out(campaign: CallCampaign) -> CallCampaignOut:
         objective=campaign.objective,
         message=(campaign.extra or {}).get(announce.MESSAGE_KEY) or None,
         repeat=bool((campaign.extra or {}).get(announce.REPEAT_KEY)),
+        feedback=bool((campaign.extra or {}).get(FEEDBACK_KEY)),
         purpose=campaign.purpose,
         connection_id=str(campaign.connection_id) if campaign.connection_id else None,
         call_script_id=str(campaign.call_script_id) if campaign.call_script_id else None,
@@ -227,12 +256,20 @@ async def create_call_campaign(body: CallCampaignIn, current_user: OwnerOrAdminD
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
             detail="A message-only campaign cannot also run a call script.",
         )
-    if not message and not body.objective.strip():
+    questions = _clean_questions(body.questions)
+    if questions and (message or body.call_script_id):
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="A feedback campaign asks its own questions - not together with a message or a call script.",
+        )
+    if not message and not questions and not body.objective.strip():
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="objective is required")
     params, names = _split_names(audience, body.audience_params)
     extra: dict = {}
     if message:
         extra = {announce.MESSAGE_KEY: message, announce.REPEAT_KEY: bool(body.repeat), announce.NAMES_KEY: names}
+    elif questions:
+        extra = {FEEDBACK_KEY: True, announce.NAMES_KEY: names}
 
     call_script_uuid = None
     if body.call_script_id:
@@ -240,6 +277,15 @@ async def create_call_campaign(body: CallCampaignIn, current_user: OwnerOrAdminD
         script = await db.get(CallScript, call_script_uuid)
         if script is None or script.business_id != current_user.business:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Call script not found")
+
+    if questions:
+        script = CallScript(
+            business_id=current_user.business, name=f"{body.name.strip()[:220]} (feedback)", purpose="survey",
+            questions=questions,
+        )
+        db.add(script)
+        await db.flush()
+        call_script_uuid = script.id
 
     connection_uuid = None
     if body.connection_id:
@@ -262,7 +308,10 @@ async def create_call_campaign(body: CallCampaignIn, current_user: OwnerOrAdminD
         name=body.name.strip(),
         audience=audience,
         audience_params=params,
-        objective=body.objective.strip() or f"Message only: {message[:200]}",
+        objective=(
+            body.objective.strip()
+            or (f"Message only: {message[:200]}" if message else f"Feedback: {questions[0][:200] if questions else ''}")
+        ),
         purpose=body.purpose,
         status=CallCampaignStatus.draft,
         created_by_user_id=current_user.id,
@@ -398,3 +447,77 @@ async def send_call_campaign(campaign_id: uuid.UUID, current_user: OwnerOrAdminD
         current_user.business, campaign.id, len(result.recipients),
     )
     return _out(campaign)
+
+
+# ── feedback answers ─────────────────────────────────────────────────────
+
+class FeedbackAnswerOut(BaseModel):
+    customer_id: str | None
+    customer_name: str | None
+    # The first question's answer read as 1-5 when it says one ("4", "char", "bahut achha"); None when it does not.
+    rating: int | None
+    answers: list[dict]  # [{"question", "answer"}] in the campaign's own order; unanswered ones left out
+    summary: str | None
+    answered_at: str
+
+
+class FeedbackResultsOut(BaseModel):
+    campaign_id: str
+    name: str
+    questions: list[str]
+    called: int  # calls placed so far
+    answered: int  # calls that gave at least one answer
+    average: float | None
+    spread: dict[str, int]
+    rows: list[FeedbackAnswerOut]
+
+
+@router.get("/{campaign_id}/feedback", response_model=FeedbackResultsOut)
+async def feedback_results(campaign_id: uuid.UUID, current_user: CurrentUserDep, db: DbDep) -> FeedbackResultsOut:
+    """What a feedback campaign's calls heard - per person, plus the rating spread from the first question."""
+    from shared.care.feedback import rating_from
+    from shared.db.models import Customer
+
+    campaign = await db.get(CallCampaign, campaign_id)
+    if campaign is None or campaign.business_id != current_user.business or campaign.call_script_id is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Feedback campaign not found")
+    script = await db.get(CallScript, campaign.call_script_id)
+    if script is not None and script.business_id != current_user.business:
+        script = None
+    questions = list(script.questions or []) if script is not None else []
+    rows = (
+        await db.execute(
+            select(CallScriptResponse, Customer.display_name)
+            .outerjoin(Customer, Customer.id == CallScriptResponse.customer_id)
+            .where(
+                CallScriptResponse.call_script_id == campaign.call_script_id,
+                CallScriptResponse.business_id == current_user.business,
+            )
+            .order_by(CallScriptResponse.created_at.desc())
+            .limit(500)
+        )
+    ).all()
+
+    out: list[FeedbackAnswerOut] = []
+    spread = {str(r): 0 for r in range(1, 6)}
+    for response, customer_name in rows:
+        given = {str(k): str(v) for k, v in (response.answers or {}).items() if str(v or "").strip()}
+        if not given:
+            continue
+        ordered = [{"question": q, "answer": given[q]} for q in questions if q in given]
+        ordered += [{"question": q, "answer": a} for q, a in given.items() if q not in questions]
+        first = given.get(questions[0]) if questions else None
+        rating = rating_from(first) if first else None
+        if rating is not None:
+            spread[str(rating)] += 1
+        out.append(FeedbackAnswerOut(
+            customer_id=str(response.customer_id) if response.customer_id else None,
+            customer_name=customer_name, rating=rating, answers=ordered, summary=response.summary,
+            answered_at=response.created_at.isoformat(),
+        ))
+    rated = sum(spread.values())
+    average = round(sum(int(k) * v for k, v in spread.items()) / rated, 1) if rated else None
+    return FeedbackResultsOut(
+        campaign_id=str(campaign.id), name=campaign.name, questions=questions, called=campaign.sent_count or 0,
+        answered=len(out), average=average, spread=spread, rows=out,
+    )

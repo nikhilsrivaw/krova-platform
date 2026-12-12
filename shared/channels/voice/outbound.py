@@ -152,17 +152,24 @@ async def build_context(
         script = await db.get(CallScript, campaign.call_script_id)
         if script is None:
             return None
+        # A feedback campaign's questions may name the person the call is about: "{name}" is the name typed beside
+        # this number (announce.py's same names list), left out when there is none.
+        questions = [announce.fill_name(q, campaign.extra, phone) for q in (script.questions or [])]
+        hindi = str(route.language or "").lower().startswith("hi")
         return OutboundCallContext(
             route=route,
             customer_id=recipient.customer_id,
             customer_phone=phone,
             opening_line=(
+                f"Namaste, {route.business_name} ki taraf se call hai. "
+                "Kya aapke paas do minute hain? Kuch chhote sawaal poochne the."
+                if hindi else
                 f"Hi, this is calling on behalf of {route.business_name} - "
                 "do you have a couple of minutes for a quick question or two?"
             ),
             call_script_id=script.id,
             scripted_context=agent_context.ScriptedContext(
-                business_name=route.business_name, purpose=script.purpose, questions=list(script.questions or []),
+                business_name=route.business_name, purpose=script.purpose, questions=questions,
                 knowledge=await agent_context.business_knowledge(campaign.business_id, db),
             ),
         )
