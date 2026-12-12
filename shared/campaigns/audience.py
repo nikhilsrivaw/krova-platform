@@ -36,6 +36,7 @@ from shared.db.models import (
 )
 from shared.identity import resolver as identity_resolver
 from shared.identity.normalise import InvalidIdentifier, normalise_phone
+from shared.channels.voice.announce import split_numbers
 
 # A hand-typed list: a test, or a day's list pasted in - a coaching centre's absent children (a message-only call
 # campaign, shared/channels/voice/announce.py) can run to a few dozen. Was 25.
@@ -167,9 +168,13 @@ async def resolve(
         conditions.append(Customer.is_private == False)  # noqa: E712
 
     commitment_filter = None
+    # A typed line may carry a name beside the number ("Rahul, 98765 43210") - the name of whoever the message is
+    # about, e.g. a coaching centre's absent child on the parent's number. It fills the "name" value.
+    line_names: dict[str, str] = {}
     if audience == Audience.numbers:
+        bare_numbers, line_names = split_numbers(list(params.get("numbers") or []))
         manual_ids, new_numbers, invalid = await _customers_for_numbers(
-            business_id, list(params.get("numbers") or []), db, create_missing=create_missing
+            business_id, bare_numbers, db, create_missing=create_missing
         )
         skipped.extend(invalid)
         new_recipients = [
@@ -178,6 +183,7 @@ async def resolve(
                 name=None,
                 phone=number,
                 values={
+                    "name": line_names.get(number) or "there",
                     "customer_name": "there",
                     "amount": "the outstanding amount",
                     "due_date": "shortly",
@@ -336,6 +342,8 @@ async def resolve(
                     # Never leave a template variable empty - Meta sends the
                     # literal placeholder and the customer sees {{1}}.
                     "customer_name": customer.display_name or "there",
+                    # The name typed beside the number when there is one, else the customer's own.
+                    "name": line_names.get(phone) or customer.display_name or "there",
                     "amount": _money(owed) if owed else "the outstanding amount",
                     "due_date": (
                         soonest.due_at.strftime("%d %B")

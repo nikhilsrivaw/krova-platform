@@ -74,3 +74,17 @@ def test_a_preview_returns_unknown_numbers_without_creating_a_customer(monkeypat
     assert ids == []
     assert new_numbers == ["919876543210"]  # both spellings are one number
     assert skipped == [] and created == []
+
+
+def test_a_name_typed_beside_a_number_fills_the_name_value_in_a_preview():
+    result = asyncio.run(
+        audience_module.resolve(
+            uuid.uuid4(), Audience.numbers,
+            {"numbers": ["Rahul, 98765 43210", "+91 91234 56789"]},
+            _NoExistingCustomers(), create_missing=False,
+        )
+    )
+    by_phone = {r.phone: r.values for r in result.recipients}
+    assert by_phone["919876543210"]["name"] == "Rahul"
+    assert by_phone["919123456789"]["name"] == "there"  # never an empty template variable
+    assert result.skipped == []
