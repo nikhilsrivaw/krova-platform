@@ -88,3 +88,31 @@ def test_a_name_typed_beside_a_number_fills_the_name_value_in_a_preview():
     assert by_phone["919876543210"]["name"] == "Rahul"
     assert by_phone["919123456789"]["name"] == "there"  # never an empty template variable
     assert result.skipped == []
+
+
+def test_each_typed_number_carries_its_own_template_values():
+    result = asyncio.run(
+        audience_module.resolve(
+            uuid.uuid4(), Audience.numbers,
+            {
+                "numbers": ["98765 43210", "+91 91234 56789"],
+                "row_values": {"98765 43210": ["Rahul", "5 PM"], "+91 91234 56789": ["Priya", ""]},
+                "row_count": 2,
+            },
+            _NoExistingCustomers(), create_missing=False,
+        )
+    )
+    assert [r.phone for r in result.recipients] == ["919876543210"]
+    assert result.recipients[0].values["row:1"] == "Rahul"
+    assert result.recipients[0].values["row:2"] == "5 PM"
+    # an empty box would reach the customer as a bare {{2}} - skipped, with the reason
+    assert result.skipped == [{"customer_id": None, "name": "919123456789", "reason": "Left empty: {{2}}"}]
+
+
+def test_numbers_without_typed_values_are_unchanged():
+    result = asyncio.run(
+        audience_module.resolve(
+            uuid.uuid4(), Audience.numbers, {"numbers": ["98765 43210"]}, _NoExistingCustomers(), create_missing=False,
+        )
+    )
+    assert len(result.recipients) == 1 and not any(k.startswith("row:") for k in result.recipients[0].values)

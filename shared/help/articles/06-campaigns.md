@@ -3,7 +3,7 @@
 ## WhatsApp campaigns
 Campaigns page → WhatsApp Campaigns. Send an approved template to many customers at once - it works outside the 24-hour window. Owner and admins only.
 1. Give the campaign a title.
-2. Pick who gets it: a tag, people quiet for some days, or specific phone numbers (rows of Name and Phone number, up to 200; paste a whole list into any box and it fills the rows). To put a name in the message, fill the Name box and map a template variable to "name" - for example a parent told "your child {{1}} was absent today". A number with no name beside it gets the customer's own name, or "there". "Test on my own number first" sends to one number only - always do this before a real send.
+2. Pick who gets it: a tag, people quiet for some days, or specific phone numbers (one row per number, up to 200; paste a whole list from a sheet into any box and it fills the rows). With specific numbers, once you pick a template, every {{1}}, {{2}} in it gets its own box beside each number - so each person gets their own values (a child's name, a time, an amount - whatever your template says). A number with a box left empty is skipped and shown with the reason. "Test on my own number first" sends to one number only - always do this before a real send.
 3. Pick an approved template (create one on the WhatsApp page first) and match each {{variable}} to a customer field.
 4. Optional follow-up steps: another template N days later, only to people who haven't replied (or always). Each step re-checks the audience - someone who has since paid, opted out or replied drops out.
 5. Confirm & Send. A broadcast cannot be taken back.

@@ -106,6 +106,43 @@ async def _customers_for_numbers(
     return ids, new_numbers, skipped
 
 
+def _typed_values(params: dict) -> tuple[dict[str, list[str]], int]:
+    """{normalised number: [value for {{1}}, {{2}}...]} and how many values each number needs."""
+    try:
+        count = max(0, min(int((params or {}).get("row_count") or 0), 20))
+    except (TypeError, ValueError):
+        count = 0
+    values: dict[str, list[str]] = {}
+    for raw, cells in list(dict((params or {}).get("row_values") or {}).items())[:MAX_MANUAL_NUMBERS]:
+        try:
+            number = normalise_phone(str(raw))
+        except InvalidIdentifier:
+            continue
+        values[number] = [" ".join(str(c or "").split())[:200] for c in list(cells or [])[:count]]
+    return values, count
+
+
+def _row_fields(cells: list[str] | None, count: int) -> dict[str, str]:
+    cells = cells or []
+    return {f"row:{i + 1}": (cells[i] if i < len(cells) else "") for i in range(count)}
+
+
+def _missing_box(cells: list[str] | None, count: int, phone: str, customer, skipped: list[dict]) -> bool:
+    """A number whose own box is empty is skipped with a reason - Meta would send the bare {{n}} otherwise."""
+    cells = cells or []
+    empty = [i + 1 for i in range(count) if i >= len(cells) or not cells[i]]
+    if not empty:
+        return False
+    skipped.append(
+        {
+            "customer_id": str(customer.id) if customer is not None else None,
+            "name": (customer.display_name if customer is not None else None) or phone,
+            "reason": "Left empty: " + ", ".join(f"{{{{{n}}}}}" for n in empty),
+        }
+    )
+    return True
+
+
 @dataclass(slots=True)
 class Recipient:
     # None only for a hand-typed number in a preview that is not yet a
@@ -171,8 +208,14 @@ async def resolve(
     # A typed line may carry a name beside the number ("Rahul, 98765 43210") - the name of whoever the message is
     # about, e.g. a coaching centre's absent child on the parent's number. It fills the "name" value.
     line_names: dict[str, str] = {}
+    # Typed numbers can also carry their own value for each {{n}} of the template, filled in beside the number on the
+    # Campaigns page: {"row_values": {"98765 43210": ["Rahul", "5 PM"]}, "row_count": 2}. A campaign maps those as
+    # "row:1", "row:2". Any business, any template - what the values mean is up to whoever writes the template.
+    row_values: dict[str, list[str]] = {}
+    row_count = 0
     if audience == Audience.numbers:
         bare_numbers, line_names = split_numbers(list(params.get("numbers") or []))
+        row_values, row_count = _typed_values(params)
         manual_ids, new_numbers, invalid = await _customers_for_numbers(
             business_id, bare_numbers, db, create_missing=create_missing
         )
@@ -183,6 +226,7 @@ async def resolve(
                 name=None,
                 phone=number,
                 values={
+                    **_row_fields(row_values.get(number), row_count),
                     "name": line_names.get(number) or "there",
                     "customer_name": "there",
                     "amount": "the outstanding amount",
@@ -192,6 +236,7 @@ async def resolve(
                 },
             )
             for number in new_numbers
+            if not _missing_box(row_values.get(number), row_count, number, None, skipped)
         ]
         if not manual_ids:
             return AudienceResult(recipients=new_recipients, skipped=skipped, total_amount_paise=0)
@@ -328,6 +373,11 @@ async def resolve(
             )
             continue
 
+        if audience == Audience.numbers and _missing_box(
+            row_values.get(phone), row_count, phone, customer, skipped
+        ):
+            continue
+
         theirs = by_customer.get(customer.id, [])
         owed = sum(c.outstanding_paise or 0 for c in theirs)
         total += owed
@@ -342,6 +392,7 @@ async def resolve(
                     # Never leave a template variable empty - Meta sends the
                     # literal placeholder and the customer sees {{1}}.
                     "customer_name": customer.display_name or "there",
+                    **_row_fields(row_values.get(phone), row_count),
                     # The name typed beside the number when there is one, else the customer's own.
                     "name": line_names.get(phone) or customer.display_name or "there",
                     "amount": _money(owed) if owed else "the outstanding amount",
