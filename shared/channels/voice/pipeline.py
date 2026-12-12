@@ -178,6 +178,8 @@ _IDLE_PROMPT_AFTER = 20.0
 _IDLE_HANGUP_AFTER = 15.0
 _MAX_CALL_SECONDS = 20 * 60
 _WATCH_TICK = 2.0
+# A scripted call that has said its closing thank-you ends after the person stays quiet this long.
+_SCRIPTED_END_QUIET = 2.0
 
 
 def _words(text: str) -> list[str]:
@@ -343,6 +345,9 @@ class CallPipeline:
     _no_customer_count: int = 0
     _last_activity: float = field(default_factory=time.monotonic, repr=False)
     _idle_prompted: bool = False
+    # Bumped whenever the caller speaks - a pending "end after the thank-you" stands down if it changed.
+    _close_gen: int = 0
+    _end_task: "asyncio.Task | None" = field(default=None, repr=False)
     _started_at: float = field(default_factory=time.monotonic, repr=False)
 
     async def start(self) -> None:
@@ -406,6 +411,7 @@ class CallPipeline:
             return  # a message-only call never answers - it says its message and hangs up
         self._last_activity = time.monotonic()
         self._idle_prompted = False
+        self._close_gen += 1
 
         # An outbound call's opening line is why the call was placed at
         # all - it has to be heard. Ignoring the caller's speech outright
@@ -1135,6 +1141,32 @@ class CallPipeline:
             return "Koi baat nahi, aapke samay ke liye dhanyavaad."
         return "No problem - thank you for your time."
 
+    def _end_after_quiet(self) -> None:
+        """
+        After a scripted call's last line: once it has played, end the call when the person says nothing for
+        _SCRIPTED_END_QUIET seconds. If they speak, this stands down and their words are answered as usual (a DONE
+        reply then starts a fresh wait).
+        """
+        gen = self._close_gen
+
+        async def wait_then_end() -> None:
+            await self._wait_for_line_playback()
+            heard_from = time.monotonic()
+            while True:
+                await asyncio.sleep(0.25)
+                if self._close_gen != gen:
+                    return
+                if self._audible():
+                    heard_from = time.monotonic()
+                    continue
+                if time.monotonic() - max(heard_from, self._last_activity) >= _SCRIPTED_END_QUIET:
+                    logger.info("scripted call finished, ending call=%s", self.provider_call_id)
+                    if self.end_stream is not None:
+                        await self.end_stream()
+                    return
+
+        self._end_task = asyncio.create_task(wait_then_end())
+
     async def _scripted_reply(self) -> None:
         """
         A CallScript's reply loop - agent_module.stream_scripted_reply's
@@ -1176,6 +1208,7 @@ class CallPipeline:
                 db=self.db,
             )
             await self._say_stream(_single_chunk(self._scripted_close_line()), record=True)
+            self._end_after_quiet()
             return
 
         reply_cost = {"paise": 0}
@@ -1188,6 +1221,8 @@ class CallPipeline:
                     reply_cost["paise"] = ev.cost_paise
 
         await self._say_stream(reply_text_chunks(), record=True)
+        if getattr(first, "done", False):
+            self._end_after_quiet()
         usage.record(
             business_id=self.route.business_id,
             event_type=UsageEventType.ai_reply_generated,

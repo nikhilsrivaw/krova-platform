@@ -708,9 +708,11 @@ Write as you would say it out loud - one short, natural sentence or question, no
 
 This is a live phone call - the caller is waiting in silence right now, so every extra second you take to plan is a second they hear nothing. Output in exactly this format, nothing else, no markdown, no preamble:
 
-The first line is exactly one word: REPLY, ESCALATE, or NOACTION.
+The first line is exactly one word: REPLY, DONE, ESCALATE, or NOACTION.
 
-If REPLY: a blank line, then the spoken line itself - either a brief acknowledgement plus the next question, or (once every question has been answered) a short thank-you that closes the call. Nothing after it.
+If REPLY: a blank line, then the spoken line itself - a brief acknowledgement plus the next question. Nothing after it.
+
+If DONE: every question now has an answer - a blank line, then a short thank-you and goodbye that closes the call (the call ends after it). Nothing after it.
 
 If ESCALATE: a blank line, then one short phrase naming what went wrong (five words or fewer) - use this only if the caller clearly refuses to continue, says it is the wrong number, or asks you to stop - never because an answer was short or odd. If they seem confused about why you're calling, REPLY: say in one line who you are and why, then ask the question again.
 
@@ -754,6 +756,8 @@ class ReplyStart:
     cancel_order: str | None = None
     # The model's own "the caller wants a person" (SYSTEM_STREAM's PERSON) - action is "escalate" alongside it.
     wants_person: bool = False
+    # A scripted call's DONE: this reply is the closing thank-you - the call ends once the person stays quiet.
+    done: bool = False
 
 
 @dataclass(slots=True)
@@ -1290,7 +1294,7 @@ def _scripted_action(first_line: str, rest: str) -> tuple[str, str]:
     "Great to hear that." (2026-12-13) because it was read as an unknown action.
     """
     line = first_line.strip()
-    head = re.match(r"^\W*(REPLY|ESCALATE|NOACTION|NO_ACTION|NO ACTION)\b\W*(.*)$", line, re.I)
+    head = re.match(r"^\W*(REPLY|DONE|ESCALATE|NOACTION|NO_ACTION|NO ACTION)\b\W*(.*)$", line, re.I)
     if head:
         word = head.group(1).upper().replace("_", "").replace(" ", "")
         after = head.group(2).strip()
@@ -1343,8 +1347,8 @@ async def stream_scripted_reply(scripted_context: ctx.ScriptedContext, recent_tu
                 continue
             first_line, _, rest = buffer.partition("\n")
             word, rest = _scripted_action(first_line, rest)
-            action = {"REPLY": "reply", "ESCALATE": "escalate", "NOACTION": "no_action"}[word]
-            yield ReplyStart(action=action)
+            action = {"REPLY": "reply", "DONE": "reply", "ESCALATE": "escalate", "NOACTION": "no_action"}[word]
+            yield ReplyStart(action=action, done=word == "DONE")
 
             content = rest.lstrip("\n")
             if action == "reply":
@@ -1372,8 +1376,8 @@ async def stream_scripted_reply(scripted_context: ctx.ScriptedContext, recent_tu
 
     if action is None:
         word, sentence_buffer = _scripted_action(buffer, "")
-        action = {"REPLY": "reply", "ESCALATE": "escalate", "NOACTION": "no_action"}[word]
-        yield ReplyStart(action=action)
+        action = {"REPLY": "reply", "DONE": "reply", "ESCALATE": "escalate", "NOACTION": "no_action"}[word]
+        yield ReplyStart(action=action, done=word == "DONE")
         if action != "reply":
             sentence_buffer = ""
 

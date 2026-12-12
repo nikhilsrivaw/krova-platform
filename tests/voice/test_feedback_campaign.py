@@ -154,3 +154,49 @@ def test_the_business_own_opening_replaces_the_default():
     assert feedback_opening("agency", "How were the classes?") == (
         "Hello, this is agency, calling for your feedback. How were the classes?"
     )
+
+
+def test_done_marks_the_closing_thank_you():
+    from shared.ai import agent
+    from shared.ai.agent import _scripted_action
+
+    assert _scripted_action("DONE", "\nThank you, goodbye!") == ("DONE", "\nThank you, goodbye!")
+    assert "If DONE:" in agent.SCRIPTED_SYSTEM_STREAM
+
+
+def test_the_call_ends_two_seconds_after_the_thank_you_unless_they_speak():
+    import asyncio
+    import time
+    from types import SimpleNamespace
+
+    from shared.channels.voice import pipeline as p
+
+    ended = []
+
+    async def run(speak: bool):
+        ended.clear()
+        fake = SimpleNamespace(
+            _close_gen=0, _last_activity=time.monotonic(), provider_call_id="x", _end_task=None,
+            _audible=lambda: False, end_stream=lambda: _end(),
+        )
+
+        async def _end():
+            ended.append(True)
+
+        async def no_wait():
+            return None
+
+        fake._wait_for_line_playback = no_wait
+        p._SCRIPTED_END_QUIET, old = 0.3, p._SCRIPTED_END_QUIET
+        try:
+            p.CallPipeline._end_after_quiet(fake)
+            if speak:
+                fake._close_gen += 1
+            await asyncio.sleep(0.8)
+        finally:
+            p._SCRIPTED_END_QUIET = old
+
+    asyncio.run(run(False))
+    assert ended == [True]
+    asyncio.run(run(True))
+    assert ended == []
