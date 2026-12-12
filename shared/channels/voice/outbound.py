@@ -110,8 +110,13 @@ _HINGLISH = re.compile(
 )
 
 
-def feedback_opening(business_name: str, first_question: str) -> str:
-    """Who is calling and why - for feedback - then question 1, in the language question 1 is written in."""
+def feedback_opening(business_name: str, first_question: str, own_line: str = "") -> str:
+    """
+    Who is calling and why - for feedback - then question 1, in the language question 1 is written in. `own_line` is
+    the business's own opening from the campaign, said instead of the default one.
+    """
+    if own_line.strip():
+        return f"{own_line.strip()} {first_question}".strip()
     if re.search(r"[\u0900-\u097F]", first_question):
         return f"नमस्ते, {business_name} की तरफ़ से फ़ीडबैक के लिए कॉल किया है। {first_question}"
     if len(_HINGLISH.findall(first_question)) >= 2:
@@ -190,8 +195,10 @@ async def build_context(
         )
         language = None
         if feedback_only and questions:
-            opening = feedback_opening(route.business_name, questions[0])
-            if not opening.startswith("Hello,") and route.language_mode != "fixed":
+            own_line = announce.fill_tokens(str((campaign.extra or {}).get("opening") or ""), campaign.extra, phone)
+            opening = feedback_opening(route.business_name, questions[0], own_line)
+            hindi = bool(re.search(r"[\u0900-\u097F]", opening)) or len(_HINGLISH.findall(opening)) >= 2
+            if hindi and route.language_mode != "fixed":
                 language = "hi-IN"
         else:
             hindi = str(route.language or "").lower().startswith("hi")

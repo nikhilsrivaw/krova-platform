@@ -143,3 +143,14 @@ def test_a_reply_without_the_action_word_is_spoken_not_hung_up():
     assert _scripted_action("REPLY", "\nThanks.") == ("REPLY", "\nThanks.")
     assert _scripted_action("ESCALATE", "\nrefused") == ("ESCALATE", "\nrefused")
     assert _scripted_action("NOACTION", "")[0] == "NOACTION"
+
+
+def test_the_business_own_opening_replaces_the_default():
+    from shared.channels.voice.outbound import feedback_opening
+
+    line = feedback_opening("agency", "Classes kaisi lagi?", "Namaste, main Gurukul se Nikhil bol raha hoon.")
+    assert line == "Namaste, main Gurukul se Nikhil bol raha hoon. Classes kaisi lagi?"
+    assert "agency" not in line
+    assert feedback_opening("agency", "How were the classes?") == (
+        "Hello, this is agency, calling for your feedback. How were the classes?"
+    )

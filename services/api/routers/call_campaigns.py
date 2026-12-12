@@ -100,6 +100,9 @@ class CallCampaignIn(BaseModel):
     # shown on the Feedback page. Saved as a CallScript of its own (purpose "survey"). "{name}" in a question is the
     # name typed beside that number.
     questions: list[str] = []
+    # A feedback call's own first line, said before question 1 ("Namaste, main Gurukul se Nikhil bol raha hoon.").
+    # Empty: "Hello, this is <business>, calling for your feedback." {name} and {Column} work here too.
+    opening: str | None = None
     # Set to run a fixed CallScript instead of an improvised, objective-
     # only call - see CallCampaign.call_script_id's own docstring. `objective`
     # stays required either way, as the campaign's own descriptive label.
@@ -160,6 +163,7 @@ async def preview(body: CallCampaignIn, current_user: CurrentUserDep, db: DbDep)
     )
 
 
+OPENING_KEY = "opening"
 FEEDBACK_KEY = "feedback"
 MAX_QUESTIONS = 8
 MAX_QUESTION_CHARS = 300
@@ -273,6 +277,8 @@ async def create_call_campaign(body: CallCampaignIn, current_user: OwnerOrAdminD
         extra = {announce.MESSAGE_KEY: message, announce.REPEAT_KEY: bool(body.repeat), announce.NAMES_KEY: names}
     elif questions:
         extra = {FEEDBACK_KEY: True, announce.NAMES_KEY: names}
+        if (body.opening or "").strip():
+            extra[OPENING_KEY] = " ".join(body.opening.split())[:300]
     if extra and row_fields:
         extra[announce.VALUES_KEY] = announce.values_for(row_fields)
 
