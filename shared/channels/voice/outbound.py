@@ -181,7 +181,13 @@ async def build_context(
         # A feedback call (a feedback campaign, or Feedback's own automatic calls) only collects answers: it opens by
         # saying so and asks question 1 straight away, in the language the questions are written in, and is given no
         # business knowledge to answer other questions from (context.FEEDBACK_ONLY).
-        feedback_only = bool((campaign.extra or {}).get("feedback")) or script.name == AUTO_FEEDBACK_SCRIPT
+        # Every survey script counts - a campaign started with a feedback script picked by hand (no "feedback" flag on the
+        # campaign) opened with the old "couple of minutes" line (2026-12-13); only lead qualification keeps that.
+        feedback_only = (
+            bool((campaign.extra or {}).get("feedback"))
+            or script.name == AUTO_FEEDBACK_SCRIPT
+            or (script.purpose or "survey") != "lead_qualification"
+        )
         language = None
         if feedback_only and questions:
             opening = feedback_opening(route.business_name, questions[0])

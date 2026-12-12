@@ -1283,6 +1283,24 @@ async def stream_owner_reply(owner_context: ctx.OwnerContext, recent_turns: list
     yield ReplyDone(gap=gap, cost_paise=stream.cost_paise)
 
 
+def _scripted_action(first_line: str, rest: str) -> tuple[str, str]:
+    """
+    A scripted reply's action word and the text after it. Some models skip the word or write "REPLY: ..." on one
+    line; a line with no action word is what to SAY, never a reason to end the call - a production call hung up on
+    "Great to hear that." (2026-12-13) because it was read as an unknown action.
+    """
+    line = first_line.strip()
+    head = re.match(r"^\W*(REPLY|ESCALATE|NOACTION|NO_ACTION|NO ACTION)\b\W*(.*)$", line, re.I)
+    if head:
+        word = head.group(1).upper().replace("_", "").replace(" ", "")
+        after = head.group(2).strip()
+        return word, (after + ("\n" + rest if rest else "")) if after else rest
+    if not line:
+        return "REPLY", rest
+    logger.info("stream_scripted_reply had no action word - speaking the line as the reply")
+    return "REPLY", first_line + ("\n" + rest if rest else "")
+
+
 async def stream_scripted_reply(scripted_context: ctx.ScriptedContext, recent_turns: list[dict]):
     """
     A CallScript's own reply loop - same REPLY/ESCALATE/NOACTION-only
@@ -1324,10 +1342,7 @@ async def stream_scripted_reply(scripted_context: ctx.ScriptedContext, recent_tu
             if "\n" not in buffer:
                 continue
             first_line, _, rest = buffer.partition("\n")
-            word = first_line.strip().upper()
-            if word not in ("REPLY", "ESCALATE", "NOACTION"):
-                logger.warning("stream_scripted_reply got unrecognised action %r, escalating", word)
-                word = "ESCALATE"
+            word, rest = _scripted_action(first_line, rest)
             action = {"REPLY": "reply", "ESCALATE": "escalate", "NOACTION": "no_action"}[word]
             yield ReplyStart(action=action)
 
@@ -1356,11 +1371,11 @@ async def stream_scripted_reply(scripted_context: ctx.ScriptedContext, recent_tu
             gap_parts.append(delta)
 
     if action is None:
-        word = buffer.strip().upper()
-        action = {"REPLY": "reply", "ESCALATE": "escalate", "NOACTION": "no_action"}.get(
-            word, "escalate"
-        )
+        word, sentence_buffer = _scripted_action(buffer, "")
+        action = {"REPLY": "reply", "ESCALATE": "escalate", "NOACTION": "no_action"}[word]
         yield ReplyStart(action=action)
+        if action != "reply":
+            sentence_buffer = ""
 
     if action == "reply" and sentence_buffer.strip():
         yield ReplyChunk(text=sentence_buffer.strip())

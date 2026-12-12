@@ -131,3 +131,15 @@ def test_an_early_end_says_goodbye_in_the_call_language_not_confusion():
     assert close(SimpleNamespace(opening_line="Namaste, X ki taraf se feedback ke liye call kiya hai.")).startswith("Koi baat nahi")
     assert close(SimpleNamespace(opening_line="नमस्ते, X की तरफ़ से")).startswith("कोई बात नहीं")
     assert close(SimpleNamespace(opening_line="Hello, this is X")) == "No problem - thank you for your time."
+
+
+def test_a_reply_without_the_action_word_is_spoken_not_hung_up():
+    from shared.ai.agent import _scripted_action
+
+    assert _scripted_action("Great to hear that.", "What could be better?") == (
+        "REPLY", "Great to hear that.\nWhat could be better?",
+    )
+    assert _scripted_action("REPLY: Thanks! Next one.", "") == ("REPLY", "Thanks! Next one.")
+    assert _scripted_action("REPLY", "\nThanks.") == ("REPLY", "\nThanks.")
+    assert _scripted_action("ESCALATE", "\nrefused") == ("ESCALATE", "\nrefused")
+    assert _scripted_action("NOACTION", "")[0] == "NOACTION"
