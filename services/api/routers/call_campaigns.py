@@ -475,14 +475,24 @@ class FeedbackResultsOut(BaseModel):
 @router.get("/{campaign_id}/feedback", response_model=FeedbackResultsOut)
 async def feedback_results(campaign_id: uuid.UUID, current_user: CurrentUserDep, db: DbDep) -> FeedbackResultsOut:
     """What a feedback campaign's calls heard - per person, plus the rating spread from the first question."""
-    from shared.care.feedback import rating_from
-    from shared.db.models import Customer
-
     campaign = await db.get(CallCampaign, campaign_id)
     if campaign is None or campaign.business_id != current_user.business or campaign.call_script_id is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Feedback campaign not found")
-    script = await db.get(CallScript, campaign.call_script_id)
-    if script is not None and script.business_id != current_user.business:
+    return await script_results(
+        db, business_id=current_user.business, script_id=campaign.call_script_id, campaign_id=campaign.id,
+        name=campaign.name, called=campaign.sent_count or 0,
+    )
+
+
+async def script_results(
+    db: AsyncSession, *, business_id: uuid.UUID, script_id: uuid.UUID, campaign_id: uuid.UUID, name: str, called: int,
+) -> FeedbackResultsOut:
+    """Every answer kept for one feedback campaign's questions - by call or on WhatsApp, they read the same."""
+    from shared.care.feedback import rating_from
+    from shared.db.models import Customer
+
+    script = await db.get(CallScript, script_id)
+    if script is not None and script.business_id != business_id:
         script = None
     questions = list(script.questions or []) if script is not None else []
     rows = (
@@ -490,8 +500,8 @@ async def feedback_results(campaign_id: uuid.UUID, current_user: CurrentUserDep,
             select(CallScriptResponse, Customer.display_name)
             .outerjoin(Customer, Customer.id == CallScriptResponse.customer_id)
             .where(
-                CallScriptResponse.call_script_id == campaign.call_script_id,
-                CallScriptResponse.business_id == current_user.business,
+                CallScriptResponse.call_script_id == script_id,
+                CallScriptResponse.business_id == business_id,
             )
             .order_by(CallScriptResponse.created_at.desc())
             .limit(500)
@@ -518,6 +528,6 @@ async def feedback_results(campaign_id: uuid.UUID, current_user: CurrentUserDep,
     rated = sum(spread.values())
     average = round(sum(int(k) * v for k, v in spread.items()) / rated, 1) if rated else None
     return FeedbackResultsOut(
-        campaign_id=str(campaign.id), name=campaign.name, questions=questions, called=campaign.sent_count or 0,
+        campaign_id=str(campaign_id), name=name, questions=questions, called=called,
         answered=len(out), average=average, spread=spread, rows=out,
     )

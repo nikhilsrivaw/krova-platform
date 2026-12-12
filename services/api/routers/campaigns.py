@@ -34,6 +34,7 @@ from shared.db.models import (
     CampaignStatus,
     CampaignStep,
     CampaignStepRecipient,
+    CallScript,
     Channel,
     ChannelConnection,
     ConnectionStatus,
@@ -103,6 +104,9 @@ class CampaignIn(BaseModel):
     # back reliably), so the business names it explicitly, same as picking
     # a template in the first place.
     flow_id: str | None = None
+    # A feedback campaign (Feedback campaigns page): the questions in order - the first names what the template itself
+    # asks, the rest are sent one at a time in the chat as each is answered (shared/care/surveys.py).
+    feedback_questions: list[str] = Field(default_factory=list)
 
 
 class RecipientPreview(BaseModel):
@@ -297,6 +301,24 @@ async def preview(
     )
 
 
+async def _start_feedback(db, campaign: Campaign, recipient) -> None:
+    """A feedback campaign's template just reached this person: their reply now answers question 1 (surveys.py)."""
+    script_id = (campaign.extra or {}).get("feedback_script_id")
+    if not script_id or recipient.customer_id is None:
+        return
+    from shared.care import surveys
+    from shared.identity.normalise import InvalidIdentifier, normalise_phone
+
+    try:
+        name = ((campaign.extra or {}).get("names") or {}).get(normalise_phone(recipient.phone))
+    except InvalidIdentifier:
+        name = None
+    await surveys.start(
+        db, business_id=campaign.business_id, script_id=uuid.UUID(script_id), customer_id=recipient.customer_id,
+        campaign_id=campaign.id, name=name,
+    )
+
+
 @router.post("", response_model=CampaignOut, status_code=status.HTTP_201_CREATED)
 async def create_campaign(
     body: CampaignIn, current_user: OwnerOrAdminDep, db: DbDep
@@ -327,6 +349,23 @@ async def create_campaign(
                 "That flow doesn't exist or isn't published - only a published flow can be attached to a campaign",
             )
 
+    extra: dict = {}
+    if body.feedback_questions:
+        from services.api.routers.call_campaigns import _clean_questions
+        from shared.care import surveys
+        from shared.channels.voice.announce import split_numbers
+
+        questions = _clean_questions(body.feedback_questions)
+        if questions:
+            script = CallScript(
+                business_id=current_user.business, name=f"{body.name.strip()[:220]} (feedback)", purpose="survey",
+                questions=questions,
+            )
+            db.add(script)
+            await db.flush()
+            _numbers, names = split_numbers(list((body.audience_params or {}).get("numbers") or []))
+            extra = {surveys.SCRIPT_KEY: str(script.id), "names": names}
+
     campaign = Campaign(
         business_id=current_user.business,
         name=body.name.strip(),
@@ -343,6 +382,7 @@ async def create_campaign(
         category=_value(template.category),
         created_by_user_id=current_user.id,
         status=CampaignStatus.draft,
+        extra=extra,
     )
     db.add(campaign)
     await db.flush()
@@ -676,6 +716,7 @@ async def send_campaign(
                 )
             )
         sent_this_run += 1
+        await _start_feedback(db, campaign, recipient)
         if existing is None:
             db.add(
                 CampaignRecipient(

@@ -233,3 +233,40 @@ class CallScriptResponse(UUIDMixin, Base):
     __table_args__ = (
         Index("idx_call_script_responses_script", "call_script_id", "created_at"),
     )
+
+
+class SurveySession(UUIDMixin, TimestampMixin, Base):
+    """
+    One person's WhatsApp feedback in progress (shared/care/surveys.py): the campaign's template asked question 1,
+    each reply is the answer to the question at `step`, and KROVA sends the next one in the chat until all are
+    answered. Answers are written to a CallScriptResponse as they come, so call and WhatsApp feedback read the same.
+    """
+
+    __tablename__ = "survey_sessions"
+
+    business_id: Mapped[uuid.UUID] = mapped_column(
+        PgUUID(as_uuid=True), ForeignKey("businesses.id", ondelete="CASCADE"), nullable=False
+    )
+    call_script_id: Mapped[uuid.UUID] = mapped_column(
+        PgUUID(as_uuid=True), ForeignKey("call_scripts.id", ondelete="CASCADE"), nullable=False
+    )
+    customer_id: Mapped[uuid.UUID] = mapped_column(
+        PgUUID(as_uuid=True), ForeignKey("customers.id", ondelete="CASCADE"), nullable=False
+    )
+    campaign_id: Mapped[uuid.UUID | None] = mapped_column(
+        PgUUID(as_uuid=True), ForeignKey("campaigns.id", ondelete="SET NULL"), nullable=True
+    )
+    response_id: Mapped[uuid.UUID | None] = mapped_column(
+        PgUUID(as_uuid=True), ForeignKey("call_script_responses.id", ondelete="SET NULL"), nullable=True
+    )
+    # The question the next reply answers (0 = the template's own question).
+    step: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    # "asked" while waiting for a reply, "done" once every question is answered, "stopped" if they opted out.
+    status: Mapped[str] = mapped_column(String(20), nullable=False, default="asked")
+    # The name typed beside their number, said where a question has {name}.
+    name: Mapped[str | None] = mapped_column(String(120), nullable=True)
+
+    __table_args__ = (
+        Index("idx_survey_sessions_customer", "customer_id", "status"),
+        Index("idx_survey_sessions_script", "call_script_id"),
+    )

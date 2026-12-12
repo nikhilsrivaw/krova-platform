@@ -333,6 +333,15 @@ async def draft_for_message(message_id: uuid.UUID, db: AsyncSession) -> MessageD
             await send_whatsapp_text(db, business, customer, thanks)
             return None
 
+        # Mid-way through a feedback campaign's questions (shared/care/surveys.py): the reply is the answer, and the
+        # next question (or thanks) goes back - the business's own words, no AI.
+        from shared.care import surveys
+
+        next_line = await surveys.handle_reply(db, business=business, customer=customer, text=message.content)
+        if next_line:
+            await send_whatsapp_text(db, business, customer, next_line)
+            return None
+
     # The reception QR's own message gets its token here, without the AI - see shared/scheduling/qr_token.py. Like the
     # COD button above, it is the patient's explicit request answered from a fixed rule, not a drafted reply, so it does
     # not wait on the autonomy setting; a paused plan still stops it.

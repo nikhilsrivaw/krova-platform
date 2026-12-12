@@ -27,6 +27,7 @@ from shared.db.models.call_campaign import (
     CallCampaignStatus,
     CallScript,
     CallScriptResponse,
+    SurveySession,
 )
 from shared.db.models.crm import CustomerDate, CustomerNote, CustomerTag, TagStatus
 from shared.db.models.inbound_lead import InboundLead
@@ -112,6 +113,7 @@ from shared.db.models.template import (
 from shared.db.models.web_widget import WebSession, WebWidgetConfig
 
 __all__ = [
+    "SurveySession",
     "Base",
     "AbandonedCheckout",
     "ApiKey",
