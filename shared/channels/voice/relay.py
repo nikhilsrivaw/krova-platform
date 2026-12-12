@@ -221,6 +221,33 @@ def _first(payload: dict, *keys: str) -> str | None:
     return None
 
 
+def _verify_stream_upgrade(websocket: WebSocket) -> None:
+    """
+    Check Plivo's signature on the /voice/stream upgrade. Raises InvalidSignature when no form matches.
+
+    The plain http:// path with no query is the form proven on real inbound calls. An outbound campaign call's stream
+    URL carries ?recipient_id=..., and on 2026-12-12 real campaign calls were refused with 403 under that form - so the
+    signed value is also tried with the query, and with the wss:// scheme the URL was actually handed out with. Each is
+    still a full HMAC check against the auth token; nothing unsigned gets through.
+    """
+    host_path = f"{settings.public_base_url.split('://', 1)[-1].rstrip('/')}/voice/stream"
+    query = websocket.url.query
+    forms = [f"http://{host_path}", f"wss://{host_path}"]
+    if query:
+        forms += [f"http://{host_path}?{query}", f"wss://{host_path}?{query}"]
+    signature = websocket.headers.get("x-plivo-signature-ma-v3")
+    nonce = websocket.headers.get("x-plivo-signature-v3-nonce")
+    for index, uri in enumerate(forms):
+        try:
+            verify(uri=uri, signature=signature, nonce=nonce, method="GET")
+        except InvalidSignature:
+            continue
+        if index:
+            logger.info("voice stream signature matched form=%s", uri.split("://", 1)[0] + ("+query" if "?" in uri else ""))
+        return
+    raise InvalidSignature("no signed form matched the stream upgrade")
+
+
 @router.websocket("/voice/stream")
 async def stream(
     websocket: WebSocket,
@@ -260,15 +287,12 @@ async def stream(
         # this one endpoint serves every business's calls, and at the moment
         # of accepting the upgrade there is no call data yet to say whose
         # subaccount it belongs to - Ma-V3 needs no such lookup.
-        verify(
-            uri=f"http://{settings.public_base_url.split('://', 1)[-1].rstrip('/')}"
-            "/voice/stream",
-            signature=websocket.headers.get("x-plivo-signature-ma-v3"),
-            nonce=websocket.headers.get("x-plivo-signature-v3-nonce"),
-            method="GET",
-        )
+        _verify_stream_upgrade(websocket)
     except InvalidSignature:
-        logger.warning("rejected voice websocket upgrade - bad plivo signature")
+        logger.warning(
+            "rejected voice websocket upgrade - bad plivo signature query=%s",
+            bool(websocket.url.query),
+        )
         await websocket.close(code=4003)
         return
 
