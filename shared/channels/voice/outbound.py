@@ -29,6 +29,7 @@ getting a compliant number connected is a real-world provisioning step,
 not this module's job.
 """
 
+import re
 import uuid
 from dataclasses import dataclass
 from urllib.parse import urlencode
@@ -86,6 +87,9 @@ class OutboundCallContext:
     scripted_context: "agent_context.ScriptedContext | None" = None
     # A message-only campaign (shared/channels/voice/announce.py): opening_line is the whole call, then it hangs up.
     announce: bool = False
+    # The voice to start in when the call's own words say which (a feedback call whose questions are in Hindi or
+    # Hinglish starts in the Hindi voice); None = the customer's own language or the number's, as before.
+    language: str | None = None
 
 
 async def _customer_phone(customer_id: uuid.UUID, db: AsyncSession) -> str | None:
@@ -96,6 +100,23 @@ async def _customer_phone(customer_id: uuid.UUID, db: AsyncSession) -> str | Non
         )
     )
     return result.scalars().first()
+
+
+# Roman-script Hindi words that mark a question as Hinglish, so the opening line is said the same way.
+_HINGLISH = re.compile(
+    r"\b(aap|aapka|aapki|aapke|kaisa|kaisi|kaise|kya|hai|hain|mein|kitna|kitne|batayiye|bataiye|lag|raha|rahi|"
+    r"theek|accha|achha|behtar|koi|kuch|se|ko|ki|ke)\b",
+    re.I,
+)
+
+
+def feedback_opening(business_name: str, first_question: str) -> str:
+    """Who is calling and why - for feedback - then question 1, in the language question 1 is written in."""
+    if re.search(r"[\u0900-\u097F]", first_question):
+        return f"नमस्ते, {business_name} की तरफ़ से फ़ीडबैक के लिए कॉल किया है। {first_question}"
+    if len(_HINGLISH.findall(first_question)) >= 2:
+        return f"Namaste, {business_name} ki taraf se feedback ke liye call kiya hai. {first_question}"
+    return f"Hello, this is {business_name}, calling for your feedback. {first_question}"
 
 
 async def build_context(
@@ -155,22 +176,37 @@ async def build_context(
         # A feedback campaign's questions may name the person the call is about: "{name}" is the name typed beside
         # this number (announce.py's same names list), left out when there is none.
         questions = [announce.fill_name(q, campaign.extra, phone) for q in (script.questions or [])]
-        hindi = str(route.language or "").lower().startswith("hi")
-        return OutboundCallContext(
-            route=route,
-            customer_id=recipient.customer_id,
-            customer_phone=phone,
-            opening_line=(
+        from shared.care.feedback import SCRIPT_NAME as AUTO_FEEDBACK_SCRIPT
+
+        # A feedback call (a feedback campaign, or Feedback's own automatic calls) only collects answers: it opens by
+        # saying so and asks question 1 straight away, in the language the questions are written in, and is given no
+        # business knowledge to answer other questions from (context.FEEDBACK_ONLY).
+        feedback_only = bool((campaign.extra or {}).get("feedback")) or script.name == AUTO_FEEDBACK_SCRIPT
+        language = None
+        if feedback_only and questions:
+            opening = feedback_opening(route.business_name, questions[0])
+            if not opening.startswith("Hello,") and route.language_mode != "fixed":
+                language = "hi-IN"
+        else:
+            hindi = str(route.language or "").lower().startswith("hi")
+            opening = (
                 f"Namaste, {route.business_name} ki taraf se call hai. "
                 "Kya aapke paas do minute hain? Kuch chhote sawaal poochne the."
                 if hindi else
                 f"Hi, this is calling on behalf of {route.business_name} - "
                 "do you have a couple of minutes for a quick question or two?"
-            ),
+            )
+        return OutboundCallContext(
+            route=route,
+            customer_id=recipient.customer_id,
+            customer_phone=phone,
+            opening_line=opening,
+            language=language,
             call_script_id=script.id,
             scripted_context=agent_context.ScriptedContext(
                 business_name=route.business_name, purpose=script.purpose, questions=questions,
-                knowledge=await agent_context.business_knowledge(campaign.business_id, db),
+                feedback_only=feedback_only,
+                knowledge=[] if feedback_only else await agent_context.business_knowledge(campaign.business_id, db),
             ),
         )
 

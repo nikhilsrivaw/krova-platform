@@ -670,6 +670,10 @@ async def stream(
                     elif outbound_customer_id is not None:
                         known_customer = await db.get(Customer, outbound_customer_id)
                         known_language = known_customer.preferred_language if known_customer else None
+                        # A call whose own words are Hindi (a feedback call written in Hindi/Hinglish) starts in
+                        # that voice - see OutboundCallContext.language.
+                        if recipient_id and getattr(outbound_context, "language", None):
+                            known_language = outbound_context.language
                     elif from_number:
                         try:
                             normalised_phone = normalise(IdentityKind.phone.value, from_number)

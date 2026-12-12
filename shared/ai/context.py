@@ -1521,6 +1521,14 @@ async def build_owner(business_id: uuid.UUID, db: AsyncSession) -> OwnerContext:
     )
 
 
+FEEDBACK_ONLY = (
+    "\n\nThis call is ONLY to collect their feedback - it is not a support or sales call. If they ask anything else "
+    "(fees, courses, prices, timings, a booking, an offer, any question about the business), do not answer it, even "
+    "partly, and do not guess: say in one short line that the team will get back to them about it, then ask your next "
+    "question. Never promise anything, never offer anything, never argue with what they feel."
+)
+
+
 @dataclass(slots=True)
 class ScriptedContext:
     """
@@ -1538,6 +1546,9 @@ class ScriptedContext:
     questions: list[str]
     # The business's knowledge (render_knowledge's shape), so a question asked mid-call gets a real answer.
     knowledge: list[dict] = field(default_factory=list)
+    # A feedback call (a feedback campaign, or Feedback's own calls): it only collects answers. A question about the
+    # business is not answered here - the team gets back to them - and no knowledge is given, so none can leak in.
+    feedback_only: bool = False
 
     def render(self) -> str:
         numbered = "\n".join(f"{i + 1}. {q}" for i, q in enumerate(self.questions))
@@ -1557,7 +1568,7 @@ class ScriptedContext:
             "before you asked it) and ask the next one that hasn't. Once every "
             "question has a real answer, thank them and end the call - do not keep "
             "talking past that point."
-        ) + self._knowledge_block()
+        ) + (FEEDBACK_ONLY if self.feedback_only else self._knowledge_block())
 
     def _knowledge_block(self) -> str:
         lines = render_knowledge(self.knowledge)

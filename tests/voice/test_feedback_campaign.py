@@ -89,3 +89,26 @@ def test_another_business_cannot_read_the_answers():
     with pytest.raises(HTTPException) as e:
         asyncio.run(cc.feedback_results(campaign.id, SimpleNamespace(business=uuid.uuid4()), db))
     assert e.value.status_code == 404
+
+
+def test_a_feedback_call_opens_with_why_and_question_one_in_its_language():
+    from shared.channels.voice.outbound import feedback_opening
+
+    hinglish = feedback_opening("ABC Coaching", "Class kaisi lag rahi hai? 1 se 5 mein kitna denge?")
+    assert hinglish.startswith("Namaste, ABC Coaching ki taraf se feedback ke liye call kiya hai.")
+    assert hinglish.endswith("1 se 5 mein kitna denge?")
+    assert "minute" not in hinglish
+    assert feedback_opening("ABC", "How would you rate us from 1 to 5?").startswith("Hello, this is ABC")
+    assert feedback_opening("ABC", "क्लास कैसी लग रही है?").startswith("नमस्ते")
+
+
+def test_a_feedback_call_is_given_no_business_facts_and_told_not_to_answer():
+    from shared.ai import context
+
+    items = [{"kind": "faq", "title": "Fees", "body": "BCA fee is 40,000"}]
+    feedback = context.ScriptedContext(
+        business_name="ABC", purpose="survey", questions=["Q1"], knowledge=items, feedback_only=True,
+    ).render()
+    assert "40,000" not in feedback and "ONLY to collect their feedback" in feedback
+    other = context.ScriptedContext(business_name="ABC", purpose="survey", questions=["Q1"]).render()
+    assert "ONLY to collect" not in other
