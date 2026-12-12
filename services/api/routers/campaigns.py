@@ -365,6 +365,12 @@ async def create_campaign(
             await db.flush()
             _numbers, names = split_numbers(list((body.audience_params or {}).get("numbers") or []))
             extra = {surveys.SCRIPT_KEY: str(script.id), "names": names}
+            row_fields = (body.audience_params or {}).get("row_fields")
+            if row_fields:
+                from shared.channels.voice.announce import VALUES_KEY, values_for
+
+                # An uploaded list's columns, for {Header} in the questions sent in the chat (surveys.py).
+                extra[VALUES_KEY] = values_for(row_fields)
 
     campaign = Campaign(
         business_id=current_user.business,

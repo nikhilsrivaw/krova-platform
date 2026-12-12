@@ -58,17 +58,55 @@ def is_message_only(extra: dict | None) -> bool:
     return bool(str((extra or {}).get(MESSAGE_KEY) or "").strip())
 
 
-def fill_name(text: str, extra: dict | None, phone: str | None) -> str:
-    """`text` with {name} replaced by the name typed beside this number, or left out when there is none."""
-    name = ""
-    if phone:
+VALUES_KEY = "values"  # {normalised phone: {field_key(header): value}} - every column of an uploaded list
+_TOKEN = re.compile(r"\{([^{}]{1,60})\}")
+
+
+def values_for(rows: dict | None) -> dict[str, dict[str, str]]:
+    """{raw number: {header: value}} from the page -> {normalised phone: {field key: value}} kept on the campaign."""
+    from shared.campaigns.contact_file import field_key
+
+    out: dict[str, dict[str, str]] = {}
+    for raw, fields in list(dict(rows or {}).items())[:500]:
         try:
-            name = str(((extra or {}).get(NAMES_KEY) or {}).get(normalise_phone(phone)) or "")
+            phone = normalise_phone(str(raw))
         except InvalidIdentifier:
-            name = ""
-    for token in NAME_TOKENS:
-        text = text.replace(token, name)
+            continue
+        out[phone] = {
+            field_key(str(k)): " ".join(str(v or "").split())[:200]
+            for k, v in list(dict(fields or {}).items())[:30] if field_key(str(k))
+        }
+    return out
+
+
+def fill_tokens(text: str, extra: dict | None, phone: str | None) -> str:
+    """
+    `text` with every {token} filled for this number: {name} from the name written beside it, any other {Header}
+    from that column of the uploaded list ({Batch}, {Teacher}, {Expiry date}...). A token with nothing for this
+    number is left out, never read out as "{Batch}".
+    """
+    from shared.campaigns.contact_file import field_key
+
+    extra = extra or {}
+    try:
+        key = normalise_phone(phone) if phone else ""
+    except InvalidIdentifier:
+        key = ""
+    name = str((extra.get(NAMES_KEY) or {}).get(key) or "")
+    values = (extra.get(VALUES_KEY) or {}).get(key) or {}
+
+    def one(match: re.Match) -> str:
+        wanted = field_key(match.group(1))
+        if wanted in ("name", "naam"):
+            return name
+        return str(values.get(wanted, ""))
+
+    text = _TOKEN.sub(one, text)
     return " ".join(text.split()).replace(" ,", ",").replace(" .", ".").replace(" ?", "?")
+
+
+def fill_name(text: str, extra: dict | None, phone: str | None) -> str:
+    return fill_tokens(text, extra, phone)
 
 
 def line_for(extra: dict | None, phone: str | None) -> str | None:
@@ -77,13 +115,5 @@ def line_for(extra: dict | None, phone: str | None) -> str | None:
     message = " ".join(str(extra.get(MESSAGE_KEY) or "").split())
     if not message:
         return None
-    name = ""
-    if phone:
-        try:
-            name = str((extra.get(NAMES_KEY) or {}).get(normalise_phone(phone)) or "")
-        except InvalidIdentifier:
-            name = ""
-    for token in NAME_TOKENS:
-        message = message.replace(token, name)
-    message = " ".join(message.split()).replace(" ,", ",").replace(" .", ".")
+    message = fill_tokens(message, extra, phone)
     return f"{message} ... {message}" if extra.get(REPEAT_KEY) else message

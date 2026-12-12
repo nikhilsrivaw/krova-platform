@@ -112,4 +112,25 @@ async def handle_reply(
     if session.step >= len(questions):
         session.status = "done"
         return THANKS
-    return ask_line(questions[session.step], session.name)
+    return await _next_question(db, session, questions[session.step])
+
+
+async def _next_question(db: AsyncSession, session: SurveySession, question: str) -> str:
+    """The question as sent: {name} and any {Header} of an uploaded list filled for this person."""
+    from shared.channels.voice.announce import NAMES_KEY, fill_tokens
+    from shared.db.models import Campaign, CustomerIdentity, IdentityKind
+
+    campaign = await db.get(Campaign, session.campaign_id) if session.campaign_id else None
+    extra = dict((campaign.extra or {}) if campaign is not None else {})
+    if not extra.get("values"):
+        return ask_line(question, session.name)
+    phone = (
+        await db.execute(
+            select(CustomerIdentity.value).where(
+                CustomerIdentity.customer_id == session.customer_id, CustomerIdentity.kind == IdentityKind.phone,
+            ).limit(1)
+        )
+    ).scalar_one_or_none()
+    if phone and session.name:
+        extra[NAMES_KEY] = {**(extra.get(NAMES_KEY) or {}), phone: session.name}
+    return fill_tokens(question, extra, phone)

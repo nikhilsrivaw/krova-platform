@@ -23,6 +23,7 @@ from services.api.routers import (
     auth,
     call_campaigns,
     feedback_campaigns,
+    contact_files,
     call_scripts,
     campaigns,
     capabilities,
@@ -188,6 +189,7 @@ app.include_router(knowledge.router, prefix=API_PREFIX)
 app.include_router(campaigns.router, prefix=API_PREFIX)
 app.include_router(call_campaigns.router, prefix=API_PREFIX)
 app.include_router(feedback_campaigns.router, prefix=API_PREFIX)
+app.include_router(contact_files.router, prefix=API_PREFIX)
 app.include_router(call_scripts.router, prefix=API_PREFIX)
 app.include_router(analytics.router, prefix=API_PREFIX)
 app.include_router(migration.router, prefix=API_PREFIX)

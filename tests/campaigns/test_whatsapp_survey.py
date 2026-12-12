@@ -43,7 +43,7 @@ def _setup(monkeypatch, step=0, status="asked"):
     customer = SimpleNamespace(id=uuid.uuid4())
     script = SimpleNamespace(id=uuid.uuid4(), questions=QUESTIONS)
     session = SimpleNamespace(
-        business_id=business.id, call_script_id=script.id, customer_id=customer.id, response_id=None,
+        business_id=business.id, call_script_id=script.id, customer_id=customer.id, response_id=None, campaign_id=None,
         step=step, status=status, name="Rahul", updated_at=NOW,
     )
     db = _Db(session, script)

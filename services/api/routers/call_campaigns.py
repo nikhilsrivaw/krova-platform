@@ -264,12 +264,17 @@ async def create_call_campaign(body: CallCampaignIn, current_user: OwnerOrAdminD
         )
     if not message and not questions and not body.objective.strip():
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="objective is required")
-    params, names = _split_names(audience, body.audience_params)
+    # An uploaded list's other columns, per number ({Batch}, {Teacher}...), said where the message or a question has
+    # that {Header} - kept on the campaign, not in the audience.
+    row_fields = (body.audience_params or {}).get("row_fields")
+    params, names = _split_names(audience, {k: v for k, v in (body.audience_params or {}).items() if k != "row_fields"})
     extra: dict = {}
     if message:
         extra = {announce.MESSAGE_KEY: message, announce.REPEAT_KEY: bool(body.repeat), announce.NAMES_KEY: names}
     elif questions:
         extra = {FEEDBACK_KEY: True, announce.NAMES_KEY: names}
+    if extra and row_fields:
+        extra[announce.VALUES_KEY] = announce.values_for(row_fields)
 
     call_script_uuid = None
     if body.call_script_id:
