@@ -17,4 +17,4 @@ Leads page: every enquiry with its source and status - Justdial, IndiaMART, prop
 - To act on every new lead automatically (WhatsApp them, call them, alert the team), use the Ready-made "new lead" automation.
 
 ## Forms
-Forms page (when Leads & forms is on): build a form, publish it to get a shareable link, and every submission becomes a lead. Fields can be on several pages and shown only if another field is ticked. Add a logo and accent colour.
+Forms page (when Leads & forms is on): build a form, publish it to get a shareable link, and every submission becomes a lead. If an automation calls new leads, anyone can type any number into a public form, so KROVA calls each number from a form at most once in 24 hours and pauses after 20 form calls in an hour; a skipped call shows the reason in the rule's run log. Fields can be on several pages and shown only if another field is ticked. Add a logo and accent colour.

@@ -1109,6 +1109,8 @@ async def _run_step_action(
         return await _send_carousel(business_id, customer_id, action_config or {}, db)
 
     if action_type == "place_call":
+        if trigger_type in PUBLIC_TRIGGERS:
+            await _check_public_call(db, business_id, customer_id)
         return await _place_call(business_id, customer_id, action_config or {}, db)
 
     if action_type == "send_sms":
@@ -1256,6 +1258,47 @@ async def _set_stage(customer: Customer, config: dict) -> bool:
 
 
 PAYER_ACTIONS = frozenset({"whatsapp_followup", "send_sms", "send_email", "place_call", "send_flow"})
+
+
+# Triggers anyone can set off from outside - a lead form on a public page takes any number typed into it. A call
+# from one of these rules rings that number, so a prank, a rival or a bot could ring strangers on the business's
+# wallet and caller ID. Each number is rung at most once per LEAD_CALL_GAP, and at most LEAD_CALLS_PER_HOUR in all.
+PUBLIC_TRIGGERS = frozenset({"lead.received"})
+LEAD_CALL_GAP = timedelta(hours=24)
+LEAD_CALLS_PER_HOUR = 20
+
+
+async def _check_public_call(db: AsyncSession, business_id: uuid.UUID, customer_id: uuid.UUID) -> None:
+    """Raises NoRecipient (logged on the rule's run log, with why) when this call would go past either limit."""
+    from sqlalchemy import func
+
+    now = datetime.now(timezone.utc)
+    ran = (
+        AutomationRunLog.business_id == business_id,
+        AutomationRunLog.action_type == "place_call",
+        AutomationRunLog.status == "ran",
+        AutomationRunLog.trigger_type.in_(PUBLIC_TRIGGERS),
+    )
+    recent_for_number = (
+        await db.execute(
+            select(func.count()).select_from(AutomationRunLog).where(
+                *ran, AutomationRunLog.customer_id == customer_id,
+                AutomationRunLog.created_at >= now - LEAD_CALL_GAP,
+            )
+        )
+    ).scalar_one()
+    if recent_for_number:
+        raise NoRecipient("this number was already called from a form in the last 24 hours")
+    last_hour = (
+        await db.execute(
+            select(func.count()).select_from(AutomationRunLog).where(
+                *ran, AutomationRunLog.created_at >= now - timedelta(hours=1),
+            )
+        )
+    ).scalar_one()
+    if last_hour >= LEAD_CALLS_PER_HOUR:
+        logger.warning("form call limit reached business=%s calls_last_hour=%s", business_id, last_hour)
+        raise NoRecipient(f"{LEAD_CALLS_PER_HOUR} calls from forms already in the last hour - paused to stop misuse")
 
 
 class NoRecipient(Exception):
