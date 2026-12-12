@@ -42,7 +42,7 @@ from shared.auth.encryption import decrypt
 from shared.billing import usage
 from shared.channels.voice import capacity, line_profile, loudness, outbound, plivo_client, sarvam
 from shared.channels.voice.call_registry import recall as recall_call
-from shared.channels.voice.plivo_signature import InvalidSignature, verify
+from shared.channels.voice.plivo_signature import InvalidSignature, verify_upgrade
 from shared.channels.voice.pipeline import CallPipeline
 from shared.channels.voice.tenant import VoiceRoute, resolve
 from shared.config.settings import settings
@@ -222,35 +222,8 @@ def _first(payload: dict, *keys: str) -> str | None:
 
 
 def _verify_stream_upgrade(websocket: WebSocket) -> None:
-    """
-    Check Plivo's signature on the /voice/stream upgrade. Raises InvalidSignature when no form matches.
-
-    The plain http:// path with no query is the form proven on real inbound calls. An outbound campaign call's stream
-    URL carries ?recipient_id=..., and on 2026-12-12 real campaign calls were refused with 403 under that form - so the
-    signed value is also tried with the query, and with the wss:// scheme the URL was actually handed out with. Each is
-    still a full HMAC check against the auth token; nothing unsigned gets through.
-    """
-    host_path = f"{settings.public_base_url.split('://', 1)[-1].rstrip('/')}/voice/stream"
-    query = websocket.url.query
-    schemes = ("http", "wss", "https", "ws")
-    forms = [f"{scheme}://{host_path}" for scheme in schemes]
-    if query:
-        forms += [f"{scheme}://{host_path}?{query}" for scheme in schemes]
-    signature = websocket.headers.get("x-plivo-signature-ma-v3")
-    nonce = websocket.headers.get("x-plivo-signature-v3-nonce")
-    for index, uri in enumerate(forms):
-        try:
-            verify(uri=uri, signature=signature, nonce=nonce, method="GET")
-        except InvalidSignature:
-            continue
-        if index:
-            logger.info("voice stream signature matched form=%s", uri.split("://", 1)[0] + ("+query" if "?" in uri else ""))
-        return
-    logger.warning(
-        "voice stream signature: no form matched has_sig=%s has_nonce=%s plivo_headers=%s",
-        bool(signature), bool(nonce), sorted(k for k in websocket.headers.keys() if "plivo" in k.lower()),
-    )
-    raise InvalidSignature("no signed form matched the stream upgrade")
+    """Plivo's signature on the /voice/stream upgrade - every accepted spelling is in plivo_signature.verify_upgrade."""
+    verify_upgrade(path="/voice/stream", query=websocket.url.query, headers=websocket.headers)
 
 
 @router.websocket("/voice/stream")

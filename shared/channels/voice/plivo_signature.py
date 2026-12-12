@@ -82,6 +82,47 @@ def _expected(
     return base64.b64encode(digest).decode()
 
 
+def verify_upgrade(*, path: str, query: str, headers) -> str:
+    """
+    Check Plivo's signature on a WebSocket upgrade (/voice/stream, /voice/copilot-stream). Returns the form that matched.
+
+    The plain http:// path with no query was the form proven on real calls - until 2026-12-12, when every real call's
+    upgrade (inbound and campaign) was refused with a mismatch while POST webhooks on the same auth token still passed.
+    So the URL Plivo signs for an upgrade is not pinned to one spelling: each plausible spelling of OUR OWN public URL
+    is tried. Every one is still a full HMAC over the auth token, so nothing without the token gets through, and the
+    host is always settings.public_base_url - never anything the request supplies.
+    """
+    signature = headers.get("x-plivo-signature-ma-v3")
+    nonce = headers.get("x-plivo-signature-v3-nonce")
+    if not settings.plivo_auth_token:
+        raise InvalidSignature("PLIVO_AUTH_TOKEN is not configured")
+    if not signature or not nonce:
+        logger.warning("plivo upgrade rejected: missing header(s) path=%s", path)
+        raise InvalidSignature("Signature or nonce header missing")
+    host = settings.public_base_url.split("://", 1)[-1].rstrip("/")
+    hosts = [host] if ":" in host else [host, f"{host}:443"]
+    candidates = [c.strip() for c in signature.split(",")]
+    for with_query in ([False, True] if query else [False]):
+        for scheme in ("http", "wss", "https", "ws"):
+            for h in hosts:
+                for p in (path, path + "/"):
+                    uri = f"{scheme}://{h}{p}" + (f"?{query}" if with_query else "")
+                    expected = _expected(
+                        uri=uri, nonce=nonce, auth_token=settings.plivo_auth_token, method="GET", params={},
+                    )
+                    if any(hmac.compare_digest(expected, c) for c in candidates):
+                        form = f"{scheme}{'+port' if h != host else ''}{'+slash' if p != path else ''}"
+                        form += "+query" if with_query else ""
+                        if form != "http":
+                            logger.info("plivo upgrade signature matched form=%s path=%s", form, path)
+                        return form
+    logger.warning(
+        "plivo upgrade signature mismatch path=%s query=%s signatures=%s",
+        path, bool(query), len(candidates),
+    )
+    raise InvalidSignature("Signature does not match")
+
+
 def verify(
     *,
     uri: str,

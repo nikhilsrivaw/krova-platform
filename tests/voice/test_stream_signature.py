@@ -61,3 +61,25 @@ def test_missing_signature_rejected():
 def test_other_host_rejected():
     with pytest.raises(plivo_signature.InvalidSignature):
         relay._verify_stream_upgrade(_Socket(QUERY, f"http://evil.example.com/voice/stream?{QUERY}"))
+
+
+@pytest.mark.parametrize("signed", [
+    "https://api.example.com/voice/stream",
+    "wss://api.example.com:443/voice/stream",
+    "http://api.example.com/voice/stream/",
+])
+def test_inbound_other_spellings_of_our_own_url_accepted(signed):
+    relay._verify_stream_upgrade(_Socket("", signed))
+
+
+def test_copilot_stream_path_is_its_own():
+    socket = _Socket("", "http://api.example.com/voice/stream")
+    with pytest.raises(plivo_signature.InvalidSignature):
+        plivo_signature.verify_upgrade(path="/voice/copilot-stream", query="", headers=socket.headers)
+
+
+def test_wrong_token_rejected(monkeypatch):
+    socket = _Socket("", "http://api.example.com/voice/stream")
+    monkeypatch.setattr(settings, "plivo_auth_token", "another-token")
+    with pytest.raises(plivo_signature.InvalidSignature):
+        relay._verify_stream_upgrade(socket)

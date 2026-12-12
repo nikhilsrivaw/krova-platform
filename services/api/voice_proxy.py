@@ -31,7 +31,7 @@ import httpx
 import websockets
 from fastapi import APIRouter, Request, Response, WebSocket, WebSocketDisconnect
 
-from shared.channels.voice.plivo_signature import InvalidSignature, verify
+from shared.channels.voice.plivo_signature import InvalidSignature, verify_upgrade
 from shared.config.settings import settings
 from shared.utils.logging import get_logger
 
@@ -217,13 +217,7 @@ async def proxy_voice_stream(websocket: WebSocket) -> None:
         # string in what it signs for a WebSocket upgrade at all, unlike a
         # regular GET/POST webhook - business_id/customer_id/reason still
         # travel in the query for routing, just outside the signed value.
-        verify(
-            uri=f"http://{settings.public_base_url.split('://', 1)[-1].rstrip('/')}"
-            "/voice/stream",
-            signature=websocket.headers.get("x-plivo-signature-ma-v3"),
-            nonce=websocket.headers.get("x-plivo-signature-v3-nonce"),
-            method="GET",
-        )
+        verify_upgrade(path="/voice/stream", query=websocket.url.query, headers=websocket.headers)
     except InvalidSignature:
         logger.warning("rejected voice websocket upgrade at proxy - bad plivo signature")
         await websocket.close(code=4003)
@@ -357,13 +351,7 @@ async def _relay_websocket(websocket: WebSocket, upstream_url: str, headers: dic
 async def proxy_voice_copilot_stream(websocket: WebSocket) -> None:
     """Plivo's listen-only audio fork for copilot-mode calls - same signature check as /voice/stream."""
     try:
-        verify(
-            uri=f"http://{settings.public_base_url.split('://', 1)[-1].rstrip('/')}"
-            "/voice/copilot-stream",
-            signature=websocket.headers.get("x-plivo-signature-ma-v3"),
-            nonce=websocket.headers.get("x-plivo-signature-v3-nonce"),
-            method="GET",
-        )
+        verify_upgrade(path="/voice/copilot-stream", query=websocket.url.query, headers=websocket.headers)
     except InvalidSignature:
         logger.warning("rejected copilot voice websocket upgrade at proxy - bad plivo signature")
         await websocket.close(code=4003)

@@ -35,7 +35,7 @@ from shared.billing import usage
 from shared.channels.voice import sarvam
 from shared.channels.voice.call_registry import recall as recall_call
 from shared.channels.voice.copilot_registry import publish, subscribe, unsubscribe
-from shared.channels.voice.plivo_signature import InvalidSignature, verify
+from shared.channels.voice.plivo_signature import InvalidSignature, verify_upgrade
 from shared.channels.voice.tenant import resolve
 from shared.config.settings import settings
 from shared.db.models import IdentityKind, UsageEventType
@@ -75,13 +75,7 @@ async def copilot_stream(websocket: WebSocket) -> None:
     check every request the same way before knowing whose call it is.
     """
     try:
-        verify(
-            uri=f"http://{settings.public_base_url.split('://', 1)[-1].rstrip('/')}"
-            "/voice/copilot-stream",
-            signature=websocket.headers.get("x-plivo-signature-ma-v3"),
-            nonce=websocket.headers.get("x-plivo-signature-v3-nonce"),
-            method="GET",
-        )
+        verify_upgrade(path="/voice/copilot-stream", query=websocket.url.query, headers=websocket.headers)
     except InvalidSignature:
         logger.warning("rejected copilot voice websocket upgrade - bad plivo signature")
         await websocket.close(code=4003)
