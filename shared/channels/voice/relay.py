@@ -232,9 +232,10 @@ def _verify_stream_upgrade(websocket: WebSocket) -> None:
     """
     host_path = f"{settings.public_base_url.split('://', 1)[-1].rstrip('/')}/voice/stream"
     query = websocket.url.query
-    forms = [f"http://{host_path}", f"wss://{host_path}"]
+    schemes = ("http", "wss", "https", "ws")
+    forms = [f"{scheme}://{host_path}" for scheme in schemes]
     if query:
-        forms += [f"http://{host_path}?{query}", f"wss://{host_path}?{query}"]
+        forms += [f"{scheme}://{host_path}?{query}" for scheme in schemes]
     signature = websocket.headers.get("x-plivo-signature-ma-v3")
     nonce = websocket.headers.get("x-plivo-signature-v3-nonce")
     for index, uri in enumerate(forms):
@@ -245,6 +246,10 @@ def _verify_stream_upgrade(websocket: WebSocket) -> None:
         if index:
             logger.info("voice stream signature matched form=%s", uri.split("://", 1)[0] + ("+query" if "?" in uri else ""))
         return
+    logger.warning(
+        "voice stream signature: no form matched has_sig=%s has_nonce=%s plivo_headers=%s",
+        bool(signature), bool(nonce), sorted(k for k in websocket.headers.keys() if "plivo" in k.lower()),
+    )
     raise InvalidSignature("no signed form matched the stream upgrade")
 
 
