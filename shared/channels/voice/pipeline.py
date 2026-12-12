@@ -1126,6 +1126,15 @@ class CallPipeline:
             db=self.db,
         )
 
+    def _scripted_close_line(self) -> str:
+        """The polite goodbye when a scripted call ends early - in the opening line's language, never 'confusion'."""
+        opening = self.opening_line or ""
+        if any("\u0900" <= ch <= "\u097f" for ch in opening):
+            return "कोई बात नहीं, आपके समय के लिए धन्यवाद।"
+        if opening.startswith("Namaste"):
+            return "Koi baat nahi, aapke samay ke liye dhanyavaad."
+        return "No problem - thank you for your time."
+
     async def _scripted_reply(self) -> None:
         """
         A CallScript's reply loop - agent_module.stream_scripted_reply's
@@ -1166,10 +1175,7 @@ class CallPipeline:
                 source_id=self.call_row_id,
                 db=self.db,
             )
-            await self._say_stream(
-                _single_chunk("Sorry, I think there's been some confusion - thank you for your time."),
-                record=True,
-            )
+            await self._say_stream(_single_chunk(self._scripted_close_line()), record=True)
             return
 
         reply_cost = {"paise": 0}

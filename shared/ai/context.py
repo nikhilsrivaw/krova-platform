@@ -1526,6 +1526,11 @@ FEEDBACK_ONLY = (
     "(fees, courses, prices, timings, a booking, an offer, any question about the business), do not answer it, even "
     "partly, and do not guess: say in one short line that the team will get back to them about it, then ask your next "
     "question. Never promise anything, never offer anything, never argue with what they feel."
+    "\n\nANY reply to a question is its answer, however short: 'nice', 'good', 'achha', 'theek hai', 'haan', 'nahi', "
+    "'bekar', a number - say a two-word thanks and ask the NEXT question; never ask the same thing again after a real "
+    "answer. If what they said makes no sense as an answer (a stray word like 'jump', noise), ask that same question "
+    "once more in simpler words. Never use ESCALATE because of an answer - only if they clearly say they do not want to "
+    "talk, it is the wrong number, or ask you to stop."
 )
 
 

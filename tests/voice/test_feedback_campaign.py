@@ -112,3 +112,22 @@ def test_a_feedback_call_is_given_no_business_facts_and_told_not_to_answer():
     assert "40,000" not in feedback and "ONLY to collect their feedback" in feedback
     other = context.ScriptedContext(business_name="ABC", purpose="survey", questions=["Q1"]).render()
     assert "ONLY to collect" not in other
+
+
+def test_a_short_answer_is_an_answer_and_escalate_is_only_for_refusal():
+    from shared.ai import agent, context
+
+    text = context.FEEDBACK_ONLY
+    assert "'nice'" in text and "NEXT question" in text and "Never use ESCALATE because of an answer" in text
+    assert "confused about why you're calling or refuses" not in agent.SCRIPTED_SYSTEM_STREAM
+
+
+def test_an_early_end_says_goodbye_in_the_call_language_not_confusion():
+    from types import SimpleNamespace
+
+    from shared.channels.voice.pipeline import CallPipeline
+
+    close = CallPipeline._scripted_close_line
+    assert close(SimpleNamespace(opening_line="Namaste, X ki taraf se feedback ke liye call kiya hai.")).startswith("Koi baat nahi")
+    assert close(SimpleNamespace(opening_line="नमस्ते, X की तरफ़ से")).startswith("कोई बात नहीं")
+    assert close(SimpleNamespace(opening_line="Hello, this is X")) == "No problem - thank you for your time."

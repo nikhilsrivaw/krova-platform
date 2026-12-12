@@ -712,7 +712,7 @@ The first line is exactly one word: REPLY, ESCALATE, or NOACTION.
 
 If REPLY: a blank line, then the spoken line itself - either a brief acknowledgement plus the next question, or (once every question has been answered) a short thank-you that closes the call. Nothing after it.
 
-If ESCALATE: a blank line, then one short phrase naming what went wrong (five words or fewer) - use this only if the caller is confused about why you're calling or refuses to continue, never just because an answer was short.
+If ESCALATE: a blank line, then one short phrase naming what went wrong (five words or fewer) - use this only if the caller clearly refuses to continue, says it is the wrong number, or asks you to stop - never because an answer was short or odd. If they seem confused about why you're calling, REPLY: say in one line who you are and why, then ask the question again.
 
 If NOACTION: nothing else follows. Only for something that plainly needs no reply - not for a caller who has just answered a question, which always gets the next question or the closing thank-you."""
 
